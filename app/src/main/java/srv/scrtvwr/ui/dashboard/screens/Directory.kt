@@ -103,6 +103,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -144,6 +145,7 @@ import srv.scrtvwr.media.MediaTypes
 import srv.scrtvwr.media.PreviewResult
 import srv.scrtvwr.preferences.LastMediaSession
 import srv.scrtvwr.preferences.DirectoryVideoPlayer
+import srv.scrtvwr.preferences.DirectoryGroupTapAction
 import srv.scrtvwr.MediaViewerActivity
 import srv.scrtvwr.VideoPlayerActivity
 import srv.scrtvwr.R
@@ -1296,7 +1298,8 @@ private fun DirectoryGrid(
     val columns = uiState.timelineColumns.coerceIn(1, 5)
     val currentColumns by rememberUpdatedState(columns)
     val updateColumns by rememberUpdatedState(onTimelineColumnsChange)
-    val gridItems = remember(uiState.entries, uiState.effectiveSortOrder, isTimeline) {
+    var expandedTimestamps by rememberSaveable(directoryPath) { mutableStateOf(longArrayOf()) }
+    val gridItems = remember(uiState.entries, uiState.effectiveSortOrder, isTimeline, expandedTimestamps, uiState.isSelecting) {
         buildList<DirectoryGridItem> {
             if (isTimeline) {
                 val folders = uiState.entries.filter { it.isDirectory }
@@ -1305,8 +1308,16 @@ private fun DirectoryGrid(
                     folders.forEach { add(DirectoryGridItem.File(it)) }
                 }
                 directoryTimestampGroups(uiState.entries, uiState.effectiveSortOrder).forEach { group ->
-                    add(DirectoryGridItem.Header(group.timestampSeconds, group.entries.size))
-                    group.entries.forEach { add(DirectoryGridItem.File(it)) }
+                    val timestamp = group.timestampSeconds
+                    // An unknown time cannot establish that files belong to the same group.
+                    // Keep those files visible so remote modification times can still load.
+                    if (timestamp == null || timestamp in expandedTimestamps || uiState.isSelecting) {
+                        add(DirectoryGridItem.Header(timestamp, group.entries.size, canCollapse = timestamp != null))
+                        group.entries.forEach { add(DirectoryGridItem.File(it)) }
+                        if (timestamp != null) add(DirectoryGridItem.GroupEnd(timestamp))
+                    } else {
+                        add(DirectoryGridItem.Group(timestamp, group.entries))
+                    }
                 }
             } else {
                 uiState.entries.forEach { add(DirectoryGridItem.File(it)) }
@@ -1446,11 +1457,54 @@ private fun DirectoryGrid(
                 items(
                     gridItems,
                     key = { it.key },
-                    span = { GridItemSpan(if (it is DirectoryGridItem.Header) maxLineSpan else 1) },
-                    contentType = { if (it is DirectoryGridItem.Header) "header" else "file" },
+                    span = {
+                        GridItemSpan(if (it is DirectoryGridItem.Header || it is DirectoryGridItem.GroupEnd) maxLineSpan else 1)
+                    },
+                    contentType = {
+                        when (it) {
+                            is DirectoryGridItem.Header -> "header"
+                            is DirectoryGridItem.Group -> "group"
+                            is DirectoryGridItem.GroupEnd -> "group-end"
+                            is DirectoryGridItem.File -> "file"
+                        }
+                    },
                 ) { gridItem ->
+                    if (gridItem is DirectoryGridItem.GroupEnd) {
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                        return@items
+                    }
                     if (gridItem is DirectoryGridItem.Header) {
-                        DirectoryTimestampHeader(gridItem)
+                        DirectoryTimestampHeader(
+                            gridItem,
+                            onCollapse = if (gridItem.canCollapse && !uiState.isSelecting) {
+                                {
+                                    expandedTimestamps = expandedTimestamps
+                                        .filterNot { it == gridItem.timestampSeconds }.toLongArray()
+                                }
+                            } else null,
+                        )
+                        return@items
+                    }
+                    if (gridItem is DirectoryGridItem.Group) {
+                        val firstEntry = gridItem.entries.first()
+                        DirectoryTimestampGroupCard(
+                            group = gridItem,
+                            thumbnailSize = thumbnailSize,
+                            loadVideoThumbnails = uiState.loadVideoThumbnails,
+                            onExpand = { expandedTimestamps = expandedTimestamps + gridItem.timestampSeconds },
+                            onClick = {
+                                if (uiState.directoryGroupTapAction == DirectoryGroupTapAction.ExpandGroup) {
+                                    expandedTimestamps = expandedTimestamps + gridItem.timestampSeconds
+                                } else if (firstEntry.mediaType != DirectoryMediaType.Other) {
+                                    onOpenMedia(firstEntry)
+                                } else {
+                                    onOpenWithOtherApp(firstEntry)
+                                }
+                            },
+                            onLongClick = if (showFileActions) {
+                                { onToggleSelection(firstEntry) }
+                            } else null,
+                        )
                         return@items
                     }
                     val entry = (gridItem as DirectoryGridItem.File).entry
@@ -1521,6 +1575,8 @@ private fun DirectoryGrid(
                     if (isTimeline) {
                         when (val item = gridItems.getOrNull(index - if (uiState.canNavigateUp) 1 else 0)) {
                             is DirectoryGridItem.Header -> item.timestampSeconds?.let(::formatTimelineTimestamp)
+                            is DirectoryGridItem.Group -> formatTimelineTimestamp(item.timestampSeconds)
+                            is DirectoryGridItem.GroupEnd -> formatTimelineTimestamp(item.timestampSeconds)
                             is DirectoryGridItem.File -> mediaTimestampSeconds(item.entry.name, item.entry.lastModifiedMillis)
                                 .takeIf { !item.entry.isDirectory && it > 0L && it <= Long.MAX_VALUE / 1_000L }
                                 ?.let(::formatTimelineTimestamp)
@@ -1541,7 +1597,20 @@ private sealed interface DirectoryGridItem {
         override val key: String = "file:${entry.path}"
     }
 
-    data class Header(val timestampSeconds: Long?, val count: Int, val folders: Boolean = false) : DirectoryGridItem {
+    data class Group(val timestampSeconds: Long, val entries: List<DirectoryEntry>) : DirectoryGridItem {
+        override val key: String = "time:$timestampSeconds"
+    }
+
+    data class GroupEnd(val timestampSeconds: Long) : DirectoryGridItem {
+        override val key: String = "time-end:$timestampSeconds"
+    }
+
+    data class Header(
+        val timestampSeconds: Long?,
+        val count: Int,
+        val folders: Boolean = false,
+        val canCollapse: Boolean = false,
+    ) : DirectoryGridItem {
         override val key: String = if (folders) "folders" else "time:$timestampSeconds"
     }
 }
@@ -1550,7 +1619,59 @@ private fun formatTimelineTimestamp(seconds: Long): String =
     DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.MEDIUM).format(java.util.Date(seconds * 1_000L))
 
 @Composable
-private fun DirectoryTimestampHeader(header: DirectoryGridItem.Header) {
+private fun DirectoryTimestampGroupCard(
+    group: DirectoryGridItem.Group,
+    thumbnailSize: Int,
+    loadVideoThumbnails: Boolean,
+    onExpand: () -> Unit,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)?,
+) {
+    val firstEntry = group.entries.first()
+    val style = firstEntry.entryVisualStyle()
+    val count = pluralStringResource(R.plurals.timeline_group_count, group.entries.size, group.entries.size)
+    val expandLabel = stringResource(R.string.timeline_expand_group)
+    DirectoryGridCard(
+        title = "${formatTimelineTimestamp(group.timestampSeconds)} · $count",
+        subtitle = "",
+        thumbnailOnly = true,
+        onClick = onClick,
+        onLongClick = onLongClick,
+        thumbnail = {
+            Box {
+                EntryThumbnail(
+                    entry = firstEntry,
+                    size = thumbnailSize,
+                    style = style,
+                    loadVideoFrame = loadVideoThumbnails,
+                    modifier = Modifier.fillMaxWidth().aspectRatio(1f),
+                )
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(4.dp)
+                        .clip(MaterialTheme.shapes.small)
+                        .semantics { contentDescription = "$expandLabel · $count" }
+                        .clickable(role = Role.Button, onClickLabel = expandLabel, onClick = onExpand),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                    shape = MaterialTheme.shapes.small,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Default.Collections, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Text(group.entries.size.toString(), style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun DirectoryTimestampHeader(header: DirectoryGridItem.Header, onCollapse: (() -> Unit)? = null) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1572,6 +1693,11 @@ private fun DirectoryTimestampHeader(header: DirectoryGridItem.Header) {
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (onCollapse != null) {
+            TextButton(onClick = onCollapse) {
+                Text(stringResource(R.string.timeline_collapse_group))
+            }
+        }
     }
 }
 

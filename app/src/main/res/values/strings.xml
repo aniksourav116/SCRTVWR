@@ -23,6 +23,11 @@
     <string name="timeline_one_column">1 column</string>
     <string name="timeline_zoom_hint">Pinch to zoom · Grouped by timestamp</string>
     <string name="timeline_unknown_time">Unknown time</string>
+    <string name="timeline_group_tap_action">Timeline group tap</string>
+    <string name="timeline_group_tap_action_summary">Choose whether tapping a group opens its first image or expands the group.</string>
+    <string name="timeline_open_first_image">Open first image</string>
+    <string name="timeline_expand_group">Expand group</string>
+    <string name="timeline_collapse_group">Collapse group</string>
     <plurals name="timeline_group_count">
         <item quantity="one">%1$d file</item>
         <item quantity="other">%1$d files</item>

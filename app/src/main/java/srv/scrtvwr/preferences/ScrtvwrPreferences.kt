@@ -155,6 +155,15 @@ class ScrtvwrPreferences(context: Context) {
         preferences.edit().putString(KEY_DIRECTORY_VIDEO_PLAYER, player.name).apply()
     }
 
+    fun getDirectoryGroupTapAction(): DirectoryGroupTapAction =
+        preferences.getString(KEY_DIRECTORY_GROUP_TAP_ACTION, null)
+            ?.let { value -> DirectoryGroupTapAction.entries.firstOrNull { it.name == value } }
+            ?: DirectoryGroupTapAction.OpenFirstImage
+
+    fun saveDirectoryGroupTapAction(action: DirectoryGroupTapAction) {
+        preferences.edit().putString(KEY_DIRECTORY_GROUP_TAP_ACTION, action.name).apply()
+    }
+
     fun getThemeMode(): ThemeMode =
         preferences.getString(KEY_THEME_MODE, null)
             ?.let { value -> ThemeMode.entries.firstOrNull { it.name == value } }
@@ -187,6 +196,7 @@ class ScrtvwrPreferences(context: Context) {
             .remove(KEY_LOAD_VIDEO_THUMBNAILS)
             .remove(KEY_SERVER_DETAIL_SORTING)
             .remove(KEY_DIRECTORY_VIDEO_PLAYER)
+            .remove(KEY_DIRECTORY_GROUP_TAP_ACTION)
             .remove(KEY_MEDIA_EDGE_DIALOG_STYLE)
             .remove(KEY_SLIDE_SHOW_STAY_MILLIS)
             .remove(KEY_SLIDE_SHOW_DIRECTION)
@@ -454,6 +464,7 @@ class ScrtvwrPreferences(context: Context) {
         const val KEY_LOAD_VIDEO_THUMBNAILS = "load_video_thumbnails"
         const val KEY_SERVER_DETAIL_SORTING = "server_detail_sorting"
         const val KEY_DIRECTORY_VIDEO_PLAYER = "directory_video_player"
+        const val KEY_DIRECTORY_GROUP_TAP_ACTION = "directory_group_tap_action"
         const val KEY_THEME_MODE = "theme_mode"
         const val KEY_GESTURE_TIPS_VIEWER_SEEN = "gesture_tips_viewer_seen"
         const val KEY_GESTURE_TIPS_PLAYER_SEEN = "gesture_tips_player_seen"

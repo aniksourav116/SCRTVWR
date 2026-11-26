@@ -68,6 +68,7 @@ import srv.scrtvwr.ui.dashboard.screens.viewmodels.PRELOAD_DISTANCE_RANGE
 import srv.scrtvwr.ui.dashboard.screens.viewmodels.SLIDE_SHOW_STAY_MILLIS_RANGE
 import srv.scrtvwr.ui.components.SimpleDropdown
 import srv.scrtvwr.preferences.DirectoryVideoPlayer
+import srv.scrtvwr.preferences.DirectoryGroupTapAction
 import srv.scrtvwr.preferences.CacheLimits
 import kotlinx.coroutines.delay
 import srv.scrtvwr.ui.media.MediaEdgeDialogStyle
@@ -99,6 +100,7 @@ fun Others(
         onLoadVideoThumbnailsChange = viewModel::setLoadVideoThumbnails,
         onServerDetailSortingChange = viewModel::setServerDetailSorting,
         onDirectoryVideoPlayerChange = viewModel::setDirectoryVideoPlayer,
+        onDirectoryGroupTapActionChange = viewModel::setDirectoryGroupTapAction,
         onSlideShowStayMillisChange = viewModel::setSlideShowStayMillis,
         onHoldSlideShowEnabledChange = viewModel::setHoldSlideShowEnabled,
         onSlideShowDirectionChange = viewModel::setSlideShowDirection,
@@ -132,6 +134,7 @@ fun OthersScreen(
     onThemeModeChange: (ThemeMode) -> Unit = {},
     onResetToDefaults: () -> Unit = {},
     onDirectoryVideoPlayerChange: (DirectoryVideoPlayer) -> Unit = {},
+    onDirectoryGroupTapActionChange: (DirectoryGroupTapAction) -> Unit = {},
     onCacheLimitsChange: (CacheLimits) -> Unit = {},
     onClearCache: () -> Unit = {},
 ) {
@@ -165,6 +168,31 @@ fun OthersScreen(
             )
         }
         item { SettingsSectionHeader(stringResource(R.string.settings_section_browsing)) }
+        item {
+            val openLabel = stringResource(R.string.timeline_open_first_image)
+            val expandLabel = stringResource(R.string.timeline_expand_group)
+            ListItem(
+                modifier = Modifier.fillMaxWidth(),
+                headlineContent = { Text(stringResource(R.string.timeline_group_tap_action)) },
+                supportingContent = { Text(stringResource(R.string.timeline_group_tap_action_summary)) },
+                leadingContent = { Icon(Icons.Default.PhotoLibrary, contentDescription = null) },
+                trailingContent = {
+                    SimpleDropdown(
+                        label = stringResource(R.string.timeline_group_tap_action),
+                        items = DirectoryGroupTapAction.entries,
+                        selected = uiState.directoryGroupTapAction,
+                        onSelected = onDirectoryGroupTapActionChange,
+                        modifier = Modifier.fillMaxWidth(0.46f),
+                        itemLabel = { action ->
+                            when (action) {
+                                DirectoryGroupTapAction.OpenFirstImage -> openLabel
+                                DirectoryGroupTapAction.ExpandGroup -> expandLabel
+                            }
+                        },
+                    )
+                },
+            )
+        }
         item {
             val mediaViewerLabel = stringResource(R.string.directory_video_player_media_viewer)
             val videoPlayerLabel = stringResource(R.string.directory_video_player_video_player)
