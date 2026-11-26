@@ -15,6 +15,18 @@
     <string name="recent">Recent</string>
     <string name="list_view">List</string>
     <string name="grid_view">Grid</string>
+    <string name="timeline_view">Timeline</string>
+    <string name="directory_view">Directory view</string>
+    <string name="timeline_zoom_in">Zoom in</string>
+    <string name="timeline_zoom_out">Zoom out</string>
+    <string name="timeline_columns">%1$d columns</string>
+    <string name="timeline_one_column">1 column</string>
+    <string name="timeline_zoom_hint">Pinch to zoom · Grouped by timestamp</string>
+    <string name="timeline_unknown_time">Unknown time</string>
+    <plurals name="timeline_group_count">
+        <item quantity="one">%1$d file</item>
+        <item quantity="other">%1$d files</item>
+    </plurals>
     <string name="search_files_folders">Search files and folders</string>
     <string name="go_up">Go up</string>
     <string name="folder">Folder</string>

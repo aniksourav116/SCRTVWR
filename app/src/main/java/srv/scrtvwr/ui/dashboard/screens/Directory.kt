@@ -14,6 +14,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
@@ -55,6 +58,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.GridView
@@ -69,6 +73,8 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -96,6 +102,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -110,6 +117,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -153,6 +161,7 @@ import srv.scrtvwr.ui.dashboard.screens.viewmodels.DirectoryViewModel
 import srv.scrtvwr.ui.dashboard.screens.viewmodels.DirectoryViewMode
 import srv.scrtvwr.ui.dashboard.screens.viewmodels.PendingDirectoryFileOperation
 import srv.scrtvwr.ui.dashboard.screens.viewmodels.pathSegments
+import srv.scrtvwr.ui.dashboard.screens.viewmodels.directoryTimestampGroups
 import srv.scrtvwr.ui.components.BaseScaffold
 import srv.scrtvwr.ui.components.copyLink
 import srv.scrtvwr.ui.components.openWithOtherApp
@@ -161,6 +170,8 @@ import srv.scrtvwr.ui.theme.SCRTVWRTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import srv.scrtvwr.util.time.TimeUtil
+import srv.scrtvwr.util.time.mediaTimestampSeconds
+import java.text.DateFormat
 import kotlin.math.roundToInt
 
 @Composable
@@ -229,6 +240,7 @@ fun Directory(
         onSearchQueryChange = viewModel::updateSearchQuery,
         onSearchOptionsChange = viewModel::setSearchOptions,
         onViewModeChange = viewModel::setViewMode,
+        onTimelineColumnsChange = viewModel::setTimelineColumns,
         onMediaFilterChange = viewModel::setMediaFilter,
         onSortOrderChange = viewModel::setSortOrder,
         onOpenDirectory = viewModel::openDirectory,
@@ -302,10 +314,12 @@ fun DirectoryScreen(
     onMoveSelected: () -> Unit = {},
     onDeleteSelected: () -> Unit = {},
     onSearchOptionsChange: (DirectorySearchOptions) -> Unit = {},
+    onTimelineColumnsChange: (Int) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var moreMenuExpanded by remember { mutableStateOf(false) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
+    var viewMenuExpanded by remember { mutableStateOf(false) }
     var searchVisible by remember { mutableStateOf(uiState.isSearching) }
     var entryPendingDeletion by remember { mutableStateOf<DirectoryEntry?>(null) }
     var selectionPendingDeletion by remember { mutableStateOf(false) }
@@ -356,19 +370,28 @@ fun DirectoryScreen(
                         }
                     }
                 }
-                IconButton(
-                    onClick = {
-                        onViewModeChange(
-                            if (uiState.viewMode == DirectoryViewMode.List) DirectoryViewMode.Grid else DirectoryViewMode.List,
-                        )
-                    },
-                ) {
-                    Icon(
-                        imageVector = if (uiState.viewMode == DirectoryViewMode.List) Icons.Default.GridView else Icons.AutoMirrored.Filled.ViewList,
-                        contentDescription = stringResource(
-                            if (uiState.viewMode == DirectoryViewMode.List) R.string.grid_view else R.string.list_view,
-                        ),
-                    )
+                Box {
+                    IconButton(onClick = { viewMenuExpanded = true }) {
+                        Icon(uiState.viewMode.icon(), contentDescription = stringResource(R.string.directory_view))
+                    }
+                    DropdownMenu(
+                        expanded = viewMenuExpanded,
+                        onDismissRequest = { viewMenuExpanded = false },
+                    ) {
+                        DirectoryViewMode.entries.forEach { mode ->
+                            DropdownMenuItem(
+                                text = { Text(stringResource(mode.labelResource())) },
+                                leadingIcon = { Icon(mode.icon(), contentDescription = null) },
+                                trailingIcon = if (mode == uiState.viewMode) {
+                                    { Icon(Icons.Default.Check, contentDescription = null) }
+                                } else null,
+                                onClick = {
+                                    onViewModeChange(mode)
+                                    viewMenuExpanded = false
+                                },
+                            )
+                        }
+                    }
                 }
                 IconButton(onClick = { searchVisible = true }) {
                     Icon(Icons.Default.Search, contentDescription = stringResource(R.string.search_files_folders))
@@ -514,7 +537,8 @@ fun DirectoryScreen(
                     onToggleSelection = onToggleSelection,
                 )
 
-                DirectoryViewMode.Grid -> DirectoryGrid(
+                DirectoryViewMode.Grid,
+                DirectoryViewMode.Timeline -> DirectoryGrid(
                     uiState = uiState,
                     onScrollPositionRequested = onScrollPositionRequested,
                     onSaveScrollPosition = onSaveScrollPosition,
@@ -527,6 +551,8 @@ fun DirectoryScreen(
                     onMoveEntry = onMoveEntry,
                     onRequestDeleteEntry = { entryPendingDeletion = it },
                     onCopyLink = onCopyLink,
+                    onLoadEntryDetails = onLoadEntryDetails,
+                    onTimelineColumnsChange = onTimelineColumnsChange,
                     onRetry = onRefresh,
                     onClearSearch = {
                         onSearchQueryChange("")
@@ -1257,6 +1283,8 @@ private fun DirectoryGrid(
     onMoveEntry: (DirectoryEntry) -> Unit,
     onRequestDeleteEntry: (DirectoryEntry) -> Unit,
     onCopyLink: (String) -> Unit,
+    onLoadEntryDetails: suspend (DirectoryEntry) -> Unit,
+    onTimelineColumnsChange: (Int) -> Unit,
     onRetry: () -> Unit,
     onClearSearch: () -> Unit,
     onToggleSelection: (DirectoryEntry) -> Unit,
@@ -1264,19 +1292,43 @@ private fun DirectoryGrid(
     val gridState = rememberLazyGridState()
     val coroutineScope = rememberCoroutineScope()
     val directoryPath = uiState.currentPath
-    val itemCount = uiState.entries.size + if (uiState.canNavigateUp) 1 else if (uiState.entries.isEmpty()) 1 else 0
+    val isTimeline = uiState.viewMode == DirectoryViewMode.Timeline
+    val columns = uiState.timelineColumns.coerceIn(1, 5)
+    val currentColumns by rememberUpdatedState(columns)
+    val updateColumns by rememberUpdatedState(onTimelineColumnsChange)
+    val gridItems = remember(uiState.entries, uiState.effectiveSortOrder, isTimeline) {
+        buildList<DirectoryGridItem> {
+            if (isTimeline) {
+                val folders = uiState.entries.filter { it.isDirectory }
+                if (folders.isNotEmpty()) {
+                    add(DirectoryGridItem.Header(null, folders.size, folders = true))
+                    folders.forEach { add(DirectoryGridItem.File(it)) }
+                }
+                directoryTimestampGroups(uiState.entries, uiState.effectiveSortOrder).forEach { group ->
+                    add(DirectoryGridItem.Header(group.timestampSeconds, group.entries.size))
+                    group.entries.forEach { add(DirectoryGridItem.File(it)) }
+                }
+            } else {
+                uiState.entries.forEach { add(DirectoryGridItem.File(it)) }
+            }
+        }
+    }
+    val itemCount = gridItems.size + (if (uiState.canNavigateUp) 1 else 0) +
+        (if (uiState.entries.isEmpty()) 1 else 0)
+    // Group headers make timeline indices different from list and regular grid indices.
+    val scrollKey = if (isTimeline) "timeline:$directoryPath" else directoryPath
 
-    LaunchedEffect(directoryPath) {
-        val position = onScrollPositionRequested(directoryPath) ?: return@LaunchedEffect
+    LaunchedEffect(scrollKey) {
+        val position = onScrollPositionRequested(scrollKey) ?: DirectoryScrollPosition(0, 0)
         gridState.scrollToItem(
             index = position.firstVisibleItemIndex.coerceIn(0, itemCount - 1),
             scrollOffset = position.firstVisibleItemScrollOffset,
         )
     }
-    DisposableEffect(directoryPath) {
+    DisposableEffect(scrollKey) {
         onDispose {
             onSaveScrollPosition(
-                directoryPath,
+                scrollKey,
                 DirectoryScrollPosition(
                     firstVisibleItemIndex = gridState.firstVisibleItemIndex,
                     firstVisibleItemScrollOffset = gridState.firstVisibleItemScrollOffset,
@@ -1285,107 +1337,240 @@ private fun DirectoryGrid(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        LazyVerticalGrid(
-            state = gridState,
-            columns = GridCells.Adaptive(112.dp),
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = 4.dp, bottom = uiState.listBottomPadding),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            if (uiState.canNavigateUp) {
-                item(key = "parent") {
-                    val style = navigationEntryVisualStyle()
+    Column(modifier = Modifier.fillMaxSize()) {
+        if (isTimeline) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    stringResource(R.string.timeline_zoom_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = { updateColumns(columns + 1) }, enabled = columns < 5) {
+                    Icon(Icons.Default.ZoomOut, stringResource(R.string.timeline_zoom_out))
+                }
+                Text(
+                    if (columns == 1) stringResource(R.string.timeline_one_column)
+                    else stringResource(R.string.timeline_columns, columns),
+                    style = MaterialTheme.typography.labelMedium,
+                )
+                IconButton(onClick = { updateColumns(columns - 1) }, enabled = columns > 1) {
+                    Icon(Icons.Default.ZoomIn, stringResource(R.string.timeline_zoom_in))
+                }
+            }
+        }
+        BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            val thumbnailSize = if (isTimeline) (maxWidth.value / columns).roundToInt().coerceAtLeast(64) else 128
+            LazyVerticalGrid(
+                state = gridState,
+                columns = if (isTimeline) GridCells.Fixed(columns) else GridCells.Adaptive(112.dp),
+                modifier = Modifier.fillMaxSize().then(
+                    if (isTimeline) Modifier.pointerInput(Unit) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                            var zoom = 1f
+                            var gestureColumns = currentColumns
+                            var pinching = false
+                            do {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                if (event.changes.count { it.pressed } >= 2) {
+                                    pinching = true
+                                    zoom *= event.calculateZoom()
+                                    while (zoom >= 1.2f && gestureColumns > 1) {
+                                        gestureColumns--
+                                        updateColumns(gestureColumns)
+                                        zoom /= 1.2f
+                                    }
+                                    while (zoom <= 1f / 1.2f && gestureColumns < 5) {
+                                        gestureColumns++
+                                        updateColumns(gestureColumns)
+                                        zoom *= 1.2f
+                                    }
+                                    if ((gestureColumns == 1 && zoom > 1f) || (gestureColumns == 5 && zoom < 1f)) {
+                                        zoom = 1f
+                                    }
+                                }
+                                // Let single-finger scrolling and pull-to-refresh work normally. After
+                                // a pinch, consume the remaining finger too so it cannot open a file.
+                                if (pinching) event.changes.forEach { it.consume() }
+                            } while (event.changes.any { it.pressed })
+                        }
+                    } else Modifier,
+                ),
+                contentPadding = PaddingValues(top = 4.dp, bottom = uiState.listBottomPadding),
+                horizontalArrangement = Arrangement.spacedBy(if (isTimeline) 2.dp else 10.dp),
+                verticalArrangement = Arrangement.spacedBy(if (isTimeline) 2.dp else 14.dp),
+            ) {
+                if (uiState.canNavigateUp) {
+                    item(key = "parent", span = { GridItemSpan(if (isTimeline) maxLineSpan else 1) }) {
+                        if (isTimeline) {
+                            TextButton(onClick = onNavigateUp) {
+                                Icon(Icons.Default.ArrowUpward, contentDescription = null)
+                                Text(stringResource(R.string.go_up), Modifier.padding(start = 8.dp))
+                            }
+                        } else {
+                            val style = navigationEntryVisualStyle()
+                            DirectoryGridCard(
+                                title = "..",
+                                subtitle = stringResource(R.string.go_up),
+                                thumbnail = {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .aspectRatio(1f)
+                                            .background(style.thumbnailColor),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            Icons.Default.ArrowUpward,
+                                            contentDescription = null,
+                                            tint = style.accentColor,
+                                        )
+                                    }
+                                },
+                                onClick = onNavigateUp,
+                            )
+                        }
+                    }
+                }
+
+                if (uiState.entries.isEmpty()) {
+                    item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
+                        EmptyDirectoryMessage(uiState, onRetry = onRetry, onClearSearch = onClearSearch)
+                    }
+                }
+
+                items(
+                    gridItems,
+                    key = { it.key },
+                    span = { GridItemSpan(if (it is DirectoryGridItem.Header) maxLineSpan else 1) },
+                    contentType = { if (it is DirectoryGridItem.Header) "header" else "file" },
+                ) { gridItem ->
+                    if (gridItem is DirectoryGridItem.Header) {
+                        DirectoryTimestampHeader(gridItem)
+                        return@items
+                    }
+                    val entry = (gridItem as DirectoryGridItem.File).entry
+                    if (isTimeline && uiState.isRemote && !entry.isDirectory &&
+                        mediaTimestampSeconds(entry.name, entry.lastModifiedMillis) <= 0L
+                    ) {
+                        LaunchedEffect(entry.path) { onLoadEntryDetails(entry) }
+                    }
+                    val style = entry.entryVisualStyle()
                     DirectoryGridCard(
-                        title = "..",
-                        subtitle = stringResource(R.string.go_up),
+                        title = entry.name,
+                        subtitle = if (uiState.isSearching && uiState.searchOptions.includeSubfolders)
+                            MediaPaths.parent(entry.path).orEmpty() else entry.typeText(),
                         thumbnail = {
-                            Box(
+                            EntryThumbnail(
+                                entry = entry,
+                                size = thumbnailSize,
+                                style = style,
+                                loadVideoFrame = uiState.loadVideoThumbnails,
+                                showFolderBadge = entry.isDirectory,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .aspectRatio(1f)
-                                    .background(style.thumbnailColor),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    Icons.Default.ArrowUpward,
-                                    contentDescription = null,
-                                    tint = style.accentColor,
-                                )
+                                    .aspectRatio(1f),
+                            )
+                        },
+                        onClick = {
+                            when {
+                                uiState.isSelecting -> onToggleSelection(entry)
+                                entry.isDirectory -> onOpenDirectory(entry)
+                                entry.mediaType != DirectoryMediaType.Other -> onOpenMedia(entry)
+                                else -> onOpenWithOtherApp(entry)
                             }
                         },
-                        onClick = onNavigateUp,
+                        onLongClick = if (showFileActions) {
+                            { onToggleSelection(entry) }
+                        } else {
+                            null
+                        },
+                        selected = entry.path in uiState.selectedPaths,
+                        thumbnailOnly = isTimeline && !entry.isDirectory && entry.mediaType != DirectoryMediaType.Other,
+                        actions = if (!uiState.isSelecting && (showFileActions || MediaPaths.link(entry.path) != null)) {
+                            {
+                                DirectoryEntryActionMenu(
+                                    entry = entry,
+                                    showFileActions = showFileActions,
+                                    onCopyEntry = onCopyEntry,
+                                    onMoveEntry = onMoveEntry,
+                                    onRequestDeleteEntry = onRequestDeleteEntry,
+                                    onCopyLink = onCopyLink,
+                                )
+                            }
+                        } else {
+                            null
+                        },
                     )
                 }
             }
 
-            if (uiState.entries.isEmpty()) {
-                item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
-                    EmptyDirectoryMessage(uiState, onRetry = onRetry, onClearSearch = onClearSearch)
-                }
-            }
-
-            items(uiState.entries, key = DirectoryEntry::path) { entry ->
-                val style = entry.entryVisualStyle()
-                DirectoryGridCard(
-                    title = entry.name,
-                    subtitle = if (uiState.isSearching && uiState.searchOptions.includeSubfolders)
-                        MediaPaths.parent(entry.path).orEmpty() else entry.typeText(),
-                    thumbnail = {
-                        EntryThumbnail(
-                            entry = entry,
-                            size = 128,
-                            style = style,
-                            loadVideoFrame = uiState.loadVideoThumbnails,
-                            showFolderBadge = entry.isDirectory,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(1f),
-                        )
-                    },
-                    onClick = {
-                        when {
-                            uiState.isSelecting -> onToggleSelection(entry)
-                            entry.isDirectory -> onOpenDirectory(entry)
-                            entry.mediaType != DirectoryMediaType.Other -> onOpenMedia(entry)
-                            else -> onOpenWithOtherApp(entry)
+            DirectoryFastScroller(
+                totalItems = gridState.layoutInfo.totalItemsCount,
+                visibleItems = gridState.layoutInfo.visibleItemsInfo.size,
+                firstVisibleItemIndex = gridState.firstVisibleItemIndex,
+                isScrolling = gridState.isScrollInProgress,
+                onScrollToItem = { index ->
+                    coroutineScope.launch { gridState.scrollToItem(index) }
+                },
+                labelForItem = { index ->
+                    if (isTimeline) {
+                        when (val item = gridItems.getOrNull(index - if (uiState.canNavigateUp) 1 else 0)) {
+                            is DirectoryGridItem.Header -> item.timestampSeconds?.let(::formatTimelineTimestamp)
+                            is DirectoryGridItem.File -> mediaTimestampSeconds(item.entry.name, item.entry.lastModifiedMillis)
+                                .takeIf { !item.entry.isDirectory && it > 0L && it <= Long.MAX_VALUE / 1_000L }
+                                ?.let(::formatTimelineTimestamp)
+                            null -> null
                         }
-                    },
-                    onLongClick = if (showFileActions) {
-                        { onToggleSelection(entry) }
-                    } else {
-                        null
-                    },
-                    selected = entry.path in uiState.selectedPaths,
-                    actions = if (!uiState.isSelecting && (showFileActions || MediaPaths.link(entry.path) != null)) {
-                        {
-                            DirectoryEntryActionMenu(
-                                entry = entry,
-                                showFileActions = showFileActions,
-                                onCopyEntry = onCopyEntry,
-                                onMoveEntry = onMoveEntry,
-                                onRequestDeleteEntry = onRequestDeleteEntry,
-                                onCopyLink = onCopyLink,
-                            )
-                        }
-                    } else {
-                        null
-                    },
-                )
-            }
+                    } else uiState.fastScrollLabel(index)
+                },
+                modifier = Modifier.align(Alignment.CenterEnd),
+            )
         }
+    }
+}
 
-        DirectoryFastScroller(
-            totalItems = gridState.layoutInfo.totalItemsCount,
-            visibleItems = gridState.layoutInfo.visibleItemsInfo.size,
-            firstVisibleItemIndex = gridState.firstVisibleItemIndex,
-            isScrolling = gridState.isScrollInProgress,
-            onScrollToItem = { index ->
-                coroutineScope.launch { gridState.scrollToItem(index) }
+private sealed interface DirectoryGridItem {
+    val key: String
+
+    data class File(val entry: DirectoryEntry) : DirectoryGridItem {
+        override val key: String = "file:${entry.path}"
+    }
+
+    data class Header(val timestampSeconds: Long?, val count: Int, val folders: Boolean = false) : DirectoryGridItem {
+        override val key: String = if (folders) "folders" else "time:$timestampSeconds"
+    }
+}
+
+private fun formatTimelineTimestamp(seconds: Long): String =
+    DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.MEDIUM).format(java.util.Date(seconds * 1_000L))
+
+@Composable
+private fun DirectoryTimestampHeader(header: DirectoryGridItem.Header) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = when {
+                header.folders -> stringResource(R.string.folders)
+                header.timestampSeconds != null -> formatTimelineTimestamp(header.timestampSeconds)
+                else -> stringResource(R.string.timeline_unknown_time)
             },
-            labelForItem = uiState::fastScrollLabel,
-            modifier = Modifier.align(Alignment.CenterEnd),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = if (header.folders) header.count.toString()
+                else pluralStringResource(R.plurals.timeline_group_count, header.count, header.count),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
@@ -1524,6 +1709,7 @@ private fun DirectoryGridCard(
     onClick: (() -> Unit)?,
     onLongClick: (() -> Unit)? = null,
     selected: Boolean = false,
+    thumbnailOnly: Boolean = false,
     actions: (@Composable () -> Unit)? = null,
 ) {
     Column(
@@ -1531,8 +1717,9 @@ private fun DirectoryGridCard(
             .fillMaxWidth()
             .clip(MaterialTheme.shapes.small)
             .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+            .then(if (thumbnailOnly) Modifier.semantics { contentDescription = title } else Modifier)
             .entryClickable(onClick, onLongClick, selected)
-            .padding(4.dp),
+            .padding(if (thumbnailOnly) 0.dp else 4.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Box {
@@ -1544,17 +1731,19 @@ private fun DirectoryGridCard(
                 }
             }
         }
-        MiddleEllipsizedText(
-            text = title,
-            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-        )
-        Text(
-            text = subtitle,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodySmall,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        if (!thumbnailOnly) {
+            MiddleEllipsizedText(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+            )
+            Text(
+                text = subtitle,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
@@ -1579,7 +1768,7 @@ private fun EntryThumbnail(
         null,
         entry.path,
         modified,
-        entry.isDirectory to readsVideoFrame,
+        Triple(entry.isDirectory, readsVideoFrame, size),
         previewRevision,
     ) {
         value = when {
@@ -1877,6 +2066,18 @@ private fun DirectorySortOrder.labelResource(): Int = when (this) {
     DirectorySortOrder.OldestFirst -> R.string.sort_oldest
     DirectorySortOrder.LargestFirst -> R.string.sort_largest
     DirectorySortOrder.SmallestFirst -> R.string.sort_smallest
+}
+
+private fun DirectoryViewMode.icon() = when (this) {
+    DirectoryViewMode.List -> Icons.AutoMirrored.Filled.ViewList
+    DirectoryViewMode.Grid -> Icons.Default.GridView
+    DirectoryViewMode.Timeline -> Icons.Default.Collections
+}
+
+private fun DirectoryViewMode.labelResource(): Int = when (this) {
+    DirectoryViewMode.List -> R.string.list_view
+    DirectoryViewMode.Grid -> R.string.grid_view
+    DirectoryViewMode.Timeline -> R.string.timeline_view
 }
 
 private fun DirectoryMediaFilter.labelResource(): Int = when (this) {

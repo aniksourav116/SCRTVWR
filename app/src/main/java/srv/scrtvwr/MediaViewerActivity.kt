@@ -162,6 +162,7 @@ import srv.scrtvwr.ui.media.pagesAllowedToLoad
 import srv.scrtvwr.ui.sort.DirectorySortOrder
 import srv.scrtvwr.ui.theme.SCRTVWRTheme
 import srv.scrtvwr.util.time.TimeUtil
+import srv.scrtvwr.util.time.mediaTimestampSeconds
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.math.pow
 
@@ -2181,9 +2182,7 @@ private fun ViewerTimeline(
  * third from the end, else the file's last modification. Shared with the video player's title.
  */
 internal fun MediaViewerItem.timestampSeconds(): Long? {
-    val splits = name.split("_")
-    val fromName = if (splits.size >= 4) splits[splits.size - 3].toLongOrNull() else null
-    return fromName ?: lastModifiedMillis / 1_000L
+    return mediaTimestampSeconds(name, lastModifiedMillis)
 }
 
 @Composable

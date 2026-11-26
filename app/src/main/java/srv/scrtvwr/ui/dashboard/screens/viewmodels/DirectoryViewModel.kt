@@ -70,6 +70,7 @@ class DirectoryViewModel(
             viewMode = savedStateHandle.get<String>(STATE_VIEW_MODE)
                 ?.let { value -> DirectoryViewMode.entries.firstOrNull { it.name == value } }
                 ?: DirectoryViewMode.List,
+            timelineColumns = (savedStateHandle.get<Int>(STATE_TIMELINE_COLUMNS) ?: 3).coerceIn(1, 5),
             mediaFilter = savedStateHandle.get<String>(STATE_MEDIA_FILTER)
                 ?.let { value -> DirectoryMediaFilter.entries.firstOrNull { it.name == value } }
                 ?: DirectoryMediaFilter.All,
@@ -104,6 +105,12 @@ class DirectoryViewModel(
     fun setViewMode(mode: DirectoryViewMode) {
         savedStateHandle[STATE_VIEW_MODE] = mode.name
         _uiState.update { it.copy(viewMode = mode) }
+    }
+
+    fun setTimelineColumns(columns: Int) {
+        val bounded = columns.coerceIn(1, 5)
+        savedStateHandle[STATE_TIMELINE_COLUMNS] = bounded
+        _uiState.update { it.copy(timelineColumns = bounded) }
     }
 
     fun setSearchOptions(options: DirectorySearchOptions) {
@@ -522,6 +529,7 @@ class DirectoryViewModel(
         const val STATE_MAX_SIZE = "search_max_size"
         const val STATE_MODIFIED_DAYS = "search_modified_days"
         const val STATE_VIEW_MODE = "directory_view_mode"
+        const val STATE_TIMELINE_COLUMNS = "directory_timeline_columns"
         const val STATE_MEDIA_FILTER = "directory_media_filter"
     }
 }
@@ -537,6 +545,7 @@ data class DirectoryUiState(
     val searchedDirectories: Int = 0,
     val directoryListing: DirectoryListing = DirectoryListing(entries = emptyList()),
     val viewMode: DirectoryViewMode = DirectoryViewMode.List,
+    val timelineColumns: Int = 3,
     val mediaFilter: DirectoryMediaFilter = DirectoryMediaFilter.All,
     /** The saved order; [effectiveSortOrder] is the one the listing is in. */
     val sortOrder: DirectorySortOrder = DirectorySortOrder.NameAscending,
@@ -659,6 +668,7 @@ data class DirectoryFileOperationStatus(
 enum class DirectoryViewMode {
     List,
     Grid,
+    Timeline,
 }
 
 enum class DirectoryMediaFilter {
