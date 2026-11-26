@@ -1295,7 +1295,7 @@ private fun DirectoryGrid(
     val coroutineScope = rememberCoroutineScope()
     val directoryPath = uiState.currentPath
     val isTimeline = uiState.viewMode == DirectoryViewMode.Timeline
-    val columns = uiState.timelineColumns.coerceIn(1, 5)
+    val columns = (if (isTimeline) uiState.timelineColumns else uiState.defaultGridColumns).coerceIn(1, 5)
     val currentColumns by rememberUpdatedState(columns)
     val updateColumns by rememberUpdatedState(onTimelineColumnsChange)
     var expandedTimestamps by rememberSaveable(directoryPath, uiState.directoryGroupToleranceSeconds) {
@@ -1385,10 +1385,10 @@ private fun DirectoryGrid(
             }
         }
         BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            val thumbnailSize = if (isTimeline) (maxWidth.value / columns).roundToInt().coerceAtLeast(64) else 128
+            val thumbnailSize = (maxWidth.value / columns).roundToInt().coerceAtLeast(64)
             LazyVerticalGrid(
                 state = gridState,
-                columns = if (isTimeline) GridCells.Fixed(columns) else GridCells.Adaptive(112.dp),
+                columns = GridCells.Fixed(columns),
                 modifier = Modifier.fillMaxSize().then(
                     if (isTimeline) Modifier.pointerInput(Unit) {
                         awaitEachGesture {

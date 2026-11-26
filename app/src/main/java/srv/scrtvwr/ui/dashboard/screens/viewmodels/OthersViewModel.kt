@@ -24,6 +24,9 @@ import srv.scrtvwr.preferences.DirectoryVideoPlayer
 import srv.scrtvwr.preferences.DirectoryGroupTapAction
 import srv.scrtvwr.preferences.DEFAULT_DIRECTORY_GROUP_TOLERANCE_SECONDS
 import srv.scrtvwr.preferences.DIRECTORY_GROUP_TOLERANCE_SECONDS_RANGE
+import srv.scrtvwr.preferences.DEFAULT_DIRECTORY_VIEW_MODE
+import srv.scrtvwr.preferences.DEFAULT_DIRECTORY_GRID_COLUMNS
+import srv.scrtvwr.preferences.DIRECTORY_GRID_COLUMNS_RANGE
 import srv.scrtvwr.preferences.ScrtvwrPreferences
 import srv.scrtvwr.ui.media.MediaEdgeDialogStyle
 import srv.scrtvwr.ui.media.SlideShowDirection
@@ -52,6 +55,8 @@ class OthersViewModel(application: Application) : AndroidViewModel(application) 
             directoryVideoPlayer = preferences.getDirectoryVideoPlayer(),
             directoryGroupTapAction = preferences.getDirectoryGroupTapAction(),
             directoryGroupToleranceSeconds = preferences.getDirectoryGroupToleranceSeconds(),
+            defaultDirectoryViewMode = preferences.getDefaultDirectoryViewMode(),
+            defaultDirectoryGridColumns = preferences.getDefaultDirectoryGridColumns(),
             cacheLimits = preferences.getCacheLimits(),
         )
 
@@ -163,6 +168,17 @@ class OthersViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(directoryGroupTapAction = action) }
     }
 
+    fun setDefaultDirectoryViewMode(mode: DirectoryViewMode) {
+        preferences.saveDefaultDirectoryViewMode(mode)
+        _uiState.update { it.copy(defaultDirectoryViewMode = mode) }
+    }
+
+    fun setDefaultDirectoryGridColumns(columns: Int) {
+        val bounded = columns.coerceIn(DIRECTORY_GRID_COLUMNS_RANGE)
+        preferences.saveDefaultDirectoryGridColumns(bounded)
+        _uiState.update { it.copy(defaultDirectoryGridColumns = bounded) }
+    }
+
     fun setDirectoryGroupToleranceSeconds(seconds: Long) {
         val bounded = seconds.coerceIn(DIRECTORY_GROUP_TOLERANCE_SECONDS_RANGE)
         preferences.saveDirectoryGroupToleranceSeconds(bounded)
@@ -220,6 +236,8 @@ data class OthersUiState(
     val directoryVideoPlayer: DirectoryVideoPlayer = DirectoryVideoPlayer.VideoPlayer,
     val directoryGroupTapAction: DirectoryGroupTapAction = DirectoryGroupTapAction.OpenFirstImage,
     val directoryGroupToleranceSeconds: Long = DEFAULT_DIRECTORY_GROUP_TOLERANCE_SECONDS,
+    val defaultDirectoryViewMode: DirectoryViewMode = DEFAULT_DIRECTORY_VIEW_MODE,
+    val defaultDirectoryGridColumns: Int = DEFAULT_DIRECTORY_GRID_COLUMNS,
     val slideShowStayMillis: Long = 100L,
     val holdSlideShowEnabled: Boolean = false,
     val slideShowDirection: SlideShowDirection = SlideShowDirection.Next,

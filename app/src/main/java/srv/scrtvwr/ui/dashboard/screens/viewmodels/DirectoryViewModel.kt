@@ -30,6 +30,9 @@ import srv.scrtvwr.preferences.LastMediaSession
 import srv.scrtvwr.preferences.DirectoryVideoPlayer
 import srv.scrtvwr.preferences.DirectoryGroupTapAction
 import srv.scrtvwr.preferences.DEFAULT_DIRECTORY_GROUP_TOLERANCE_SECONDS
+import srv.scrtvwr.preferences.DEFAULT_DIRECTORY_VIEW_MODE
+import srv.scrtvwr.preferences.DEFAULT_DIRECTORY_GRID_COLUMNS
+import srv.scrtvwr.preferences.DIRECTORY_GRID_COLUMNS_RANGE
 import srv.scrtvwr.preferences.ScrtvwrPreferences
 import srv.scrtvwr.ui.components.hasLocalNetworkAccess
 import srv.scrtvwr.ui.sort.DirectorySortOrder
@@ -47,6 +50,8 @@ class DirectoryViewModel(
     private val app = application
     private val defaultRootDirectory = Environment.getExternalStorageDirectory()
     private val preferences = ScrtvwrPreferences(application)
+    private var appliedDefaultViewMode = preferences.getDefaultDirectoryViewMode()
+    private var appliedDefaultGridColumns = preferences.getDefaultDirectoryGridColumns()
     private val initialDirectory = savedStateHandle.get<String>(STATE_DIRECTORY)
         ?.takeIf(::isOpenableDirectory)
         ?: preferences.getLastDirectory()
@@ -71,8 +76,10 @@ class DirectoryViewModel(
             ),
             viewMode = savedStateHandle.get<String>(STATE_VIEW_MODE)
                 ?.let { value -> DirectoryViewMode.entries.firstOrNull { it.name == value } }
-                ?: DirectoryViewMode.List,
-            timelineColumns = (savedStateHandle.get<Int>(STATE_TIMELINE_COLUMNS) ?: 3).coerceIn(1, 5),
+                ?: appliedDefaultViewMode,
+            defaultGridColumns = appliedDefaultGridColumns,
+            timelineColumns = (savedStateHandle.get<Int>(STATE_TIMELINE_COLUMNS) ?: appliedDefaultGridColumns)
+                .coerceIn(DIRECTORY_GRID_COLUMNS_RANGE),
             mediaFilter = savedStateHandle.get<String>(STATE_MEDIA_FILTER)
                 ?.let { value -> DirectoryMediaFilter.entries.firstOrNull { it.name == value } }
                 ?: DirectoryMediaFilter.All,
@@ -112,7 +119,7 @@ class DirectoryViewModel(
     }
 
     fun setTimelineColumns(columns: Int) {
-        val bounded = columns.coerceIn(1, 5)
+        val bounded = columns.coerceIn(DIRECTORY_GRID_COLUMNS_RANGE)
         savedStateHandle[STATE_TIMELINE_COLUMNS] = bounded
         _uiState.update { it.copy(timelineColumns = bounded) }
     }
@@ -226,6 +233,18 @@ class DirectoryViewModel(
      * from the cache; only [reload], an explicit refresh, asks the server for it again.
      */
     fun refresh(reload: Boolean = false) {
+        val defaultViewMode = preferences.getDefaultDirectoryViewMode()
+        val defaultGridColumns = preferences.getDefaultDirectoryGridColumns()
+        // Apply edited defaults on returning from Settings, while keeping temporary view and
+        // pinch choices during ordinary refreshes and trips to the media viewer.
+        if (defaultViewMode != appliedDefaultViewMode) {
+            appliedDefaultViewMode = defaultViewMode
+            setViewMode(defaultViewMode)
+        }
+        if (defaultGridColumns != appliedDefaultGridColumns) {
+            appliedDefaultGridColumns = defaultGridColumns
+            setTimelineColumns(defaultGridColumns)
+        }
         val servers = preferences.getConnectedHttpServers()
         val currentPath = _uiState.value.currentPath
         if (MediaPaths.isRemote(currentPath) && servers.serverFor(currentPath) == null) {
@@ -234,6 +253,7 @@ class DirectoryViewModel(
         }
         _uiState.update {
             it.copy(
+                defaultGridColumns = defaultGridColumns,
                 showHiddenFiles = preferences.getShowHiddenFiles(),
                 showDirectoryFileActions = preferences.getShowDirectoryFileActions(),
                 // Turning file actions off ends a selection, which has nothing left to act on.
@@ -550,8 +570,9 @@ data class DirectoryUiState(
     val searchOptions: DirectorySearchOptions = DirectorySearchOptions(),
     val searchedDirectories: Int = 0,
     val directoryListing: DirectoryListing = DirectoryListing(entries = emptyList()),
-    val viewMode: DirectoryViewMode = DirectoryViewMode.List,
-    val timelineColumns: Int = 3,
+    val viewMode: DirectoryViewMode = DEFAULT_DIRECTORY_VIEW_MODE,
+    val defaultGridColumns: Int = DEFAULT_DIRECTORY_GRID_COLUMNS,
+    val timelineColumns: Int = DEFAULT_DIRECTORY_GRID_COLUMNS,
     val mediaFilter: DirectoryMediaFilter = DirectoryMediaFilter.All,
     /** The saved order; [effectiveSortOrder] is the one the listing is in. */
     val sortOrder: DirectorySortOrder = DirectorySortOrder.NameAscending,

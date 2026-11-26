@@ -14,6 +14,7 @@ import srv.scrtvwr.media.remote.HttpServer
 import srv.scrtvwr.media.remote.HttpServerAuth
 import srv.scrtvwr.media.remote.HttpServerConnections
 import srv.scrtvwr.ui.components.GestureTipsScreen
+import srv.scrtvwr.ui.dashboard.screens.viewmodels.DirectoryViewMode
 import srv.scrtvwr.ui.media.MediaEdgeDialogStyle
 import srv.scrtvwr.ui.media.SlideShowDirection
 import srv.scrtvwr.ui.media.VideoCompletionAction
@@ -155,6 +156,25 @@ class ScrtvwrPreferences(context: Context) {
         preferences.edit().putString(KEY_DIRECTORY_VIDEO_PLAYER, player.name).apply()
     }
 
+    fun getDefaultDirectoryViewMode(): DirectoryViewMode =
+        preferences.getString(KEY_DEFAULT_DIRECTORY_VIEW_MODE, null)
+            ?.let { value -> DirectoryViewMode.entries.firstOrNull { it.name == value } }
+            ?: DEFAULT_DIRECTORY_VIEW_MODE
+
+    fun saveDefaultDirectoryViewMode(mode: DirectoryViewMode) {
+        preferences.edit().putString(KEY_DEFAULT_DIRECTORY_VIEW_MODE, mode.name).apply()
+    }
+
+    fun getDefaultDirectoryGridColumns(): Int =
+        preferences.getInt(KEY_DEFAULT_DIRECTORY_GRID_COLUMNS, DEFAULT_DIRECTORY_GRID_COLUMNS)
+            .coerceIn(DIRECTORY_GRID_COLUMNS_RANGE)
+
+    fun saveDefaultDirectoryGridColumns(columns: Int) {
+        preferences.edit().putInt(
+            KEY_DEFAULT_DIRECTORY_GRID_COLUMNS, columns.coerceIn(DIRECTORY_GRID_COLUMNS_RANGE),
+        ).apply()
+    }
+
     fun getDirectoryGroupTapAction(): DirectoryGroupTapAction =
         preferences.getString(KEY_DIRECTORY_GROUP_TAP_ACTION, null)
             ?.let { value -> DirectoryGroupTapAction.entries.firstOrNull { it.name == value } }
@@ -209,6 +229,8 @@ class ScrtvwrPreferences(context: Context) {
             .remove(KEY_DIRECTORY_VIDEO_PLAYER)
             .remove(KEY_DIRECTORY_GROUP_TAP_ACTION)
             .remove(KEY_DIRECTORY_GROUP_TOLERANCE_SECONDS)
+            .remove(KEY_DEFAULT_DIRECTORY_VIEW_MODE)
+            .remove(KEY_DEFAULT_DIRECTORY_GRID_COLUMNS)
             .remove(KEY_MEDIA_EDGE_DIALOG_STYLE)
             .remove(KEY_SLIDE_SHOW_STAY_MILLIS)
             .remove(KEY_SLIDE_SHOW_DIRECTION)
@@ -478,6 +500,8 @@ class ScrtvwrPreferences(context: Context) {
         const val KEY_DIRECTORY_VIDEO_PLAYER = "directory_video_player"
         const val KEY_DIRECTORY_GROUP_TAP_ACTION = "directory_group_tap_action"
         const val KEY_DIRECTORY_GROUP_TOLERANCE_SECONDS = "directory_group_tolerance_seconds"
+        const val KEY_DEFAULT_DIRECTORY_VIEW_MODE = "default_directory_view_mode"
+        const val KEY_DEFAULT_DIRECTORY_GRID_COLUMNS = "default_directory_grid_columns"
         const val KEY_THEME_MODE = "theme_mode"
         const val KEY_GESTURE_TIPS_VIEWER_SEEN = "gesture_tips_viewer_seen"
         const val KEY_GESTURE_TIPS_PLAYER_SEEN = "gesture_tips_player_seen"

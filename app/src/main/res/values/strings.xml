@@ -15,7 +15,11 @@
     <string name="recent">Recent</string>
     <string name="list_view">List</string>
     <string name="grid_view">Grid</string>
-    <string name="timeline_view">Timeline</string>
+    <string name="timeline_view">Grouped</string>
+    <string name="default_directory_view_mode">Default directory view</string>
+    <string name="default_directory_view_mode_summary">Start browsing in List, Grid, or Grouped view.</string>
+    <string name="default_directory_grid_columns">Default grid columns</string>
+    <string name="default_directory_grid_columns_summary">Columns in Grid and Grouped views, from 1 to 5. Pinch to adjust columns while browsing in Grouped view.</string>
     <string name="directory_view">Directory view</string>
     <string name="timeline_zoom_in">Zoom in</string>
     <string name="timeline_zoom_out">Zoom out</string>
@@ -23,8 +27,8 @@
     <string name="timeline_one_column">1 column</string>
     <string name="timeline_zoom_hint">Pinch to zoom · Grouped by timestamp</string>
     <string name="timeline_unknown_time">Unknown time</string>
-    <string name="timeline_group_tap_action">Timeline group tap</string>
-    <string name="timeline_group_tolerance">Timeline timestamp tolerance</string>
+    <string name="timeline_group_tap_action">Grouped view tap action</string>
+    <string name="timeline_group_tolerance">Grouped view timestamp tolerance</string>
     <string name="timeline_group_tolerance_summary">Images chain into a group when each neighboring timestamp gap is less than this many seconds. Set 0 for exact timestamp matches.</string>
     <string name="timeline_seconds_unit">s</string>
     <string name="timeline_group_tap_action_summary">Choose whether tapping a group opens its first image or expands the group.</string>

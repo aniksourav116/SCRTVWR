@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Slideshow
@@ -64,12 +65,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import srv.scrtvwr.ui.dashboard.screens.viewmodels.OthersUiState
 import srv.scrtvwr.ui.dashboard.screens.viewmodels.OthersViewModel
+import srv.scrtvwr.ui.dashboard.screens.viewmodels.DirectoryViewMode
 import srv.scrtvwr.ui.dashboard.screens.viewmodels.PRELOAD_DISTANCE_RANGE
 import srv.scrtvwr.ui.dashboard.screens.viewmodels.SLIDE_SHOW_STAY_MILLIS_RANGE
 import srv.scrtvwr.ui.components.SimpleDropdown
 import srv.scrtvwr.preferences.DirectoryVideoPlayer
 import srv.scrtvwr.preferences.DirectoryGroupTapAction
 import srv.scrtvwr.preferences.DIRECTORY_GROUP_TOLERANCE_SECONDS_RANGE
+import srv.scrtvwr.preferences.DIRECTORY_GRID_COLUMNS_RANGE
 import srv.scrtvwr.preferences.CacheLimits
 import kotlinx.coroutines.delay
 import srv.scrtvwr.ui.media.MediaEdgeDialogStyle
@@ -103,6 +106,8 @@ fun Others(
         onDirectoryVideoPlayerChange = viewModel::setDirectoryVideoPlayer,
         onDirectoryGroupTapActionChange = viewModel::setDirectoryGroupTapAction,
         onDirectoryGroupToleranceSecondsChange = viewModel::setDirectoryGroupToleranceSeconds,
+        onDefaultDirectoryViewModeChange = viewModel::setDefaultDirectoryViewMode,
+        onDefaultDirectoryGridColumnsChange = viewModel::setDefaultDirectoryGridColumns,
         onSlideShowStayMillisChange = viewModel::setSlideShowStayMillis,
         onHoldSlideShowEnabledChange = viewModel::setHoldSlideShowEnabled,
         onSlideShowDirectionChange = viewModel::setSlideShowDirection,
@@ -138,6 +143,8 @@ fun OthersScreen(
     onDirectoryVideoPlayerChange: (DirectoryVideoPlayer) -> Unit = {},
     onDirectoryGroupTapActionChange: (DirectoryGroupTapAction) -> Unit = {},
     onDirectoryGroupToleranceSecondsChange: (Long) -> Unit = {},
+    onDefaultDirectoryViewModeChange: (DirectoryViewMode) -> Unit = {},
+    onDefaultDirectoryGridColumnsChange: (Int) -> Unit = {},
     onCacheLimitsChange: (CacheLimits) -> Unit = {},
     onClearCache: () -> Unit = {},
 ) {
@@ -171,6 +178,37 @@ fun OthersScreen(
             )
         }
         item { SettingsSectionHeader(stringResource(R.string.settings_section_browsing)) }
+        item {
+            val viewLabels = DirectoryViewMode.entries.associateWith { mode -> stringResource(mode.labelResource()) }
+            ListItem(
+                modifier = Modifier.fillMaxWidth(),
+                headlineContent = { Text(stringResource(R.string.default_directory_view_mode)) },
+                supportingContent = { Text(stringResource(R.string.default_directory_view_mode_summary)) },
+                leadingContent = { Icon(Icons.Default.GridView, contentDescription = null) },
+                trailingContent = {
+                    SimpleDropdown(
+                        label = stringResource(R.string.default_directory_view_mode),
+                        items = DirectoryViewMode.entries,
+                        selected = uiState.defaultDirectoryViewMode,
+                        onSelected = onDefaultDirectoryViewModeChange,
+                        modifier = Modifier.fillMaxWidth(0.46f),
+                        itemLabel = { mode -> viewLabels.getValue(mode) },
+                    )
+                },
+            )
+        }
+        item {
+            NumericPreferenceListItem(
+                headline = stringResource(R.string.default_directory_grid_columns),
+                supporting = stringResource(R.string.default_directory_grid_columns_summary),
+                value = uiState.defaultDirectoryGridColumns.toLong(),
+                range = DIRECTORY_GRID_COLUMNS_RANGE.first.toLong()..DIRECTORY_GRID_COLUMNS_RANGE.last.toLong(),
+                stepDown = { it - 1L },
+                stepUp = { it + 1L },
+                onValueChange = { onDefaultDirectoryGridColumnsChange(it.toInt()) },
+                leadingContent = { Icon(Icons.Default.GridView, contentDescription = null) },
+            )
+        }
         item {
             NumericPreferenceListItem(
                 headline = stringResource(R.string.timeline_group_tolerance),
@@ -541,6 +579,12 @@ private fun ThemeMode.labelResource(): Int = when (this) {
     ThemeMode.System -> R.string.theme_system
     ThemeMode.Light -> R.string.theme_light
     ThemeMode.Dark -> R.string.theme_dark
+}
+
+private fun DirectoryViewMode.labelResource(): Int = when (this) {
+    DirectoryViewMode.List -> R.string.list_view
+    DirectoryViewMode.Grid -> R.string.grid_view
+    DirectoryViewMode.Timeline -> R.string.timeline_view
 }
 
 @Composable
