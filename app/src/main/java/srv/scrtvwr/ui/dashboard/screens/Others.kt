@@ -69,6 +69,7 @@ import srv.scrtvwr.ui.dashboard.screens.viewmodels.SLIDE_SHOW_STAY_MILLIS_RANGE
 import srv.scrtvwr.ui.components.SimpleDropdown
 import srv.scrtvwr.preferences.DirectoryVideoPlayer
 import srv.scrtvwr.preferences.DirectoryGroupTapAction
+import srv.scrtvwr.preferences.DIRECTORY_GROUP_TOLERANCE_SECONDS_RANGE
 import srv.scrtvwr.preferences.CacheLimits
 import kotlinx.coroutines.delay
 import srv.scrtvwr.ui.media.MediaEdgeDialogStyle
@@ -101,6 +102,7 @@ fun Others(
         onServerDetailSortingChange = viewModel::setServerDetailSorting,
         onDirectoryVideoPlayerChange = viewModel::setDirectoryVideoPlayer,
         onDirectoryGroupTapActionChange = viewModel::setDirectoryGroupTapAction,
+        onDirectoryGroupToleranceSecondsChange = viewModel::setDirectoryGroupToleranceSeconds,
         onSlideShowStayMillisChange = viewModel::setSlideShowStayMillis,
         onHoldSlideShowEnabledChange = viewModel::setHoldSlideShowEnabled,
         onSlideShowDirectionChange = viewModel::setSlideShowDirection,
@@ -135,6 +137,7 @@ fun OthersScreen(
     onResetToDefaults: () -> Unit = {},
     onDirectoryVideoPlayerChange: (DirectoryVideoPlayer) -> Unit = {},
     onDirectoryGroupTapActionChange: (DirectoryGroupTapAction) -> Unit = {},
+    onDirectoryGroupToleranceSecondsChange: (Long) -> Unit = {},
     onCacheLimitsChange: (CacheLimits) -> Unit = {},
     onClearCache: () -> Unit = {},
 ) {
@@ -168,6 +171,19 @@ fun OthersScreen(
             )
         }
         item { SettingsSectionHeader(stringResource(R.string.settings_section_browsing)) }
+        item {
+            NumericPreferenceListItem(
+                headline = stringResource(R.string.timeline_group_tolerance),
+                supporting = stringResource(R.string.timeline_group_tolerance_summary),
+                value = uiState.directoryGroupToleranceSeconds,
+                range = DIRECTORY_GROUP_TOLERANCE_SECONDS_RANGE,
+                stepDown = { it - 1L },
+                stepUp = { it + 1L },
+                onValueChange = onDirectoryGroupToleranceSecondsChange,
+                leadingContent = { Icon(Icons.Default.PhotoLibrary, contentDescription = null) },
+                suffix = stringResource(R.string.timeline_seconds_unit),
+            )
+        }
         item {
             val openLabel = stringResource(R.string.timeline_open_first_image)
             val expandLabel = stringResource(R.string.timeline_expand_group)

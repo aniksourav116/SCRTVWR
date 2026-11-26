@@ -22,6 +22,8 @@ import srv.scrtvwr.preferences.MEBIBYTE
 import srv.scrtvwr.R
 import srv.scrtvwr.preferences.DirectoryVideoPlayer
 import srv.scrtvwr.preferences.DirectoryGroupTapAction
+import srv.scrtvwr.preferences.DEFAULT_DIRECTORY_GROUP_TOLERANCE_SECONDS
+import srv.scrtvwr.preferences.DIRECTORY_GROUP_TOLERANCE_SECONDS_RANGE
 import srv.scrtvwr.preferences.ScrtvwrPreferences
 import srv.scrtvwr.ui.media.MediaEdgeDialogStyle
 import srv.scrtvwr.ui.media.SlideShowDirection
@@ -49,6 +51,7 @@ class OthersViewModel(application: Application) : AndroidViewModel(application) 
             serverDetailSorting = preferences.getServerDetailSorting(),
             directoryVideoPlayer = preferences.getDirectoryVideoPlayer(),
             directoryGroupTapAction = preferences.getDirectoryGroupTapAction(),
+            directoryGroupToleranceSeconds = preferences.getDirectoryGroupToleranceSeconds(),
             cacheLimits = preferences.getCacheLimits(),
         )
 
@@ -160,6 +163,12 @@ class OthersViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(directoryGroupTapAction = action) }
     }
 
+    fun setDirectoryGroupToleranceSeconds(seconds: Long) {
+        val bounded = seconds.coerceIn(DIRECTORY_GROUP_TOLERANCE_SECONDS_RANGE)
+        preferences.saveDirectoryGroupToleranceSeconds(bounded)
+        _uiState.update { it.copy(directoryGroupToleranceSeconds = bounded) }
+    }
+
     fun setHoldSlideShowEnabled(enabled: Boolean) {
         preferences.saveHoldSlideShowEnabled(enabled)
         _uiState.update { it.copy(holdSlideShowEnabled = enabled) }
@@ -210,6 +219,7 @@ data class OthersUiState(
     val serverDetailSorting: Boolean = false,
     val directoryVideoPlayer: DirectoryVideoPlayer = DirectoryVideoPlayer.VideoPlayer,
     val directoryGroupTapAction: DirectoryGroupTapAction = DirectoryGroupTapAction.OpenFirstImage,
+    val directoryGroupToleranceSeconds: Long = DEFAULT_DIRECTORY_GROUP_TOLERANCE_SECONDS,
     val slideShowStayMillis: Long = 100L,
     val holdSlideShowEnabled: Boolean = false,
     val slideShowDirection: SlideShowDirection = SlideShowDirection.Next,

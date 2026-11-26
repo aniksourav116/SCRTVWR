@@ -29,6 +29,7 @@ import srv.scrtvwr.media.remote.serverFor
 import srv.scrtvwr.preferences.LastMediaSession
 import srv.scrtvwr.preferences.DirectoryVideoPlayer
 import srv.scrtvwr.preferences.DirectoryGroupTapAction
+import srv.scrtvwr.preferences.DEFAULT_DIRECTORY_GROUP_TOLERANCE_SECONDS
 import srv.scrtvwr.preferences.ScrtvwrPreferences
 import srv.scrtvwr.ui.components.hasLocalNetworkAccess
 import srv.scrtvwr.ui.sort.DirectorySortOrder
@@ -82,6 +83,7 @@ class DirectoryViewModel(
             loadVideoThumbnails = preferences.getLoadVideoThumbnails(),
             directoryVideoPlayer = preferences.getDirectoryVideoPlayer(),
             directoryGroupTapAction = preferences.getDirectoryGroupTapAction(),
+            directoryGroupToleranceSeconds = preferences.getDirectoryGroupToleranceSeconds(),
             canNavigateUp = initialDirectory.isDifferentDirectory(initialRoot),
             recentDirectories = preferences.getRecentDirectories().validDirectories(preferences.getConnectedHttpServers()),
             lastMediaSession = preferences.getLastMediaSession()?.takeIfValid(preferences.getConnectedHttpServers()),
@@ -240,6 +242,7 @@ class DirectoryViewModel(
                 serverDetailSorting = preferences.getServerDetailSorting(),
                 directoryVideoPlayer = preferences.getDirectoryVideoPlayer(),
                 directoryGroupTapAction = preferences.getDirectoryGroupTapAction(),
+                directoryGroupToleranceSeconds = preferences.getDirectoryGroupToleranceSeconds(),
                 recentDirectories = preferences.getRecentDirectories().validDirectories(servers),
                 lastMediaSession = preferences.getLastMediaSession()?.takeIfValid(servers),
             )
@@ -563,6 +566,7 @@ data class DirectoryUiState(
     val loadVideoThumbnails: Boolean = true,
     val directoryVideoPlayer: DirectoryVideoPlayer = DirectoryVideoPlayer.VideoPlayer,
     val directoryGroupTapAction: DirectoryGroupTapAction = DirectoryGroupTapAction.OpenFirstImage,
+    val directoryGroupToleranceSeconds: Long = DEFAULT_DIRECTORY_GROUP_TOLERANCE_SECONDS,
     val isLoading: Boolean = false,
     /** Server entries are shown by name while the sizes or dates the sort order needs still load. */
     val isSortPending: Boolean = false,

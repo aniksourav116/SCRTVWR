@@ -1298,8 +1298,19 @@ private fun DirectoryGrid(
     val columns = uiState.timelineColumns.coerceIn(1, 5)
     val currentColumns by rememberUpdatedState(columns)
     val updateColumns by rememberUpdatedState(onTimelineColumnsChange)
-    var expandedTimestamps by rememberSaveable(directoryPath) { mutableStateOf(longArrayOf()) }
-    val gridItems = remember(uiState.entries, uiState.effectiveSortOrder, isTimeline, expandedTimestamps, uiState.isSelecting) {
+    var expandedTimestamps by rememberSaveable(directoryPath, uiState.directoryGroupToleranceSeconds) {
+        mutableStateOf(longArrayOf())
+    }
+    val timestampGroups = remember(
+        uiState.entries, uiState.effectiveSortOrder, isTimeline, uiState.directoryGroupToleranceSeconds,
+    ) {
+        if (isTimeline) directoryTimestampGroups(
+            uiState.entries, uiState.effectiveSortOrder, uiState.directoryGroupToleranceSeconds,
+        ) else emptyList()
+    }
+    val gridItems = remember(
+        uiState.entries, isTimeline, timestampGroups, expandedTimestamps, uiState.isSelecting,
+    ) {
         buildList<DirectoryGridItem> {
             if (isTimeline) {
                 val folders = uiState.entries.filter { it.isDirectory }
@@ -1307,7 +1318,7 @@ private fun DirectoryGrid(
                     add(DirectoryGridItem.Header(null, folders.size, folders = true))
                     folders.forEach { add(DirectoryGridItem.File(it)) }
                 }
-                directoryTimestampGroups(uiState.entries, uiState.effectiveSortOrder).forEach { group ->
+                timestampGroups.forEach { group ->
                     val timestamp = group.timestampSeconds
                     // An unknown time cannot establish that files belong to the same group.
                     // Keep those files visible so remote modification times can still load.

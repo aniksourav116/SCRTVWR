@@ -164,6 +164,17 @@ class ScrtvwrPreferences(context: Context) {
         preferences.edit().putString(KEY_DIRECTORY_GROUP_TAP_ACTION, action.name).apply()
     }
 
+    fun getDirectoryGroupToleranceSeconds(): Long =
+        preferences.getLong(KEY_DIRECTORY_GROUP_TOLERANCE_SECONDS, DEFAULT_DIRECTORY_GROUP_TOLERANCE_SECONDS)
+            .coerceIn(DIRECTORY_GROUP_TOLERANCE_SECONDS_RANGE)
+
+    fun saveDirectoryGroupToleranceSeconds(seconds: Long) {
+        preferences.edit().putLong(
+            KEY_DIRECTORY_GROUP_TOLERANCE_SECONDS,
+            seconds.coerceIn(DIRECTORY_GROUP_TOLERANCE_SECONDS_RANGE),
+        ).apply()
+    }
+
     fun getThemeMode(): ThemeMode =
         preferences.getString(KEY_THEME_MODE, null)
             ?.let { value -> ThemeMode.entries.firstOrNull { it.name == value } }
@@ -197,6 +208,7 @@ class ScrtvwrPreferences(context: Context) {
             .remove(KEY_SERVER_DETAIL_SORTING)
             .remove(KEY_DIRECTORY_VIDEO_PLAYER)
             .remove(KEY_DIRECTORY_GROUP_TAP_ACTION)
+            .remove(KEY_DIRECTORY_GROUP_TOLERANCE_SECONDS)
             .remove(KEY_MEDIA_EDGE_DIALOG_STYLE)
             .remove(KEY_SLIDE_SHOW_STAY_MILLIS)
             .remove(KEY_SLIDE_SHOW_DIRECTION)
@@ -465,6 +477,7 @@ class ScrtvwrPreferences(context: Context) {
         const val KEY_SERVER_DETAIL_SORTING = "server_detail_sorting"
         const val KEY_DIRECTORY_VIDEO_PLAYER = "directory_video_player"
         const val KEY_DIRECTORY_GROUP_TAP_ACTION = "directory_group_tap_action"
+        const val KEY_DIRECTORY_GROUP_TOLERANCE_SECONDS = "directory_group_tolerance_seconds"
         const val KEY_THEME_MODE = "theme_mode"
         const val KEY_GESTURE_TIPS_VIEWER_SEEN = "gesture_tips_viewer_seen"
         const val KEY_GESTURE_TIPS_PLAYER_SEEN = "gesture_tips_player_seen"
