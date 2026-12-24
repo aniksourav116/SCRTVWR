@@ -77,6 +77,7 @@ class HttpDownloadService : Service() {
         val started = SystemClock.elapsedRealtime()
         var copied = 0L
         var completed = 0
+        var skipped = 0
         try {
             currentCoroutineContext().ensureActive()
             if (HttpDownloads.downloads.value.firstOrNull { it.id == request.id }?.status != DownloadStatus.Queued) return
@@ -106,6 +107,13 @@ class HttpDownloadService : Service() {
             for ((entry, parent) in files) {
                 currentCoroutineContext().ensureActive()
                 val target = parent.pendingFile(entry.name)
+                if (target == null) {
+                    skipped++
+                    HttpDownloads.update(request.id) {
+                        it.copy(filesSkipped = skipped, outputName = if (request.isDirectory) it.outputName else entry.name)
+                    }
+                    continue
+                }
                 if (!request.isDirectory) HttpDownloads.update(request.id) { it.copy(outputName = target.name) }
                 val relativeName = if (request.isDirectory) RemotePaths.pathSegments(entry.url).drop(sourceDepth).joinToString("/") else entry.name
                 var lastUpdate = 0L
@@ -137,24 +145,24 @@ class HttpDownloadService : Service() {
                 }
                 copied += currentBytes
                 completed++
-                HttpDownloads.update(request.id) { it.copy(filesCopied = completed, bytesCopied = copied,
+                HttpDownloads.update(request.id) { it.copy(filesCopied = completed, filesSkipped = skipped, bytesCopied = copied,
                     currentBytes = 0, currentTotal = -1, currentFile = "") }
                 notifyProgress(entry.name)
             }
             HttpDownloads.update(request.id) {
                 if (!it.status.active) it else it.copy(status = DownloadStatus.Completed,
-                    finishedAt = System.currentTimeMillis(), currentFile = "", bytesPerSecond = 0)
+                    finishedAt = System.currentTimeMillis(), currentFile = "", bytesPerSecond = 0, filesSkipped = skipped)
             }
         } catch (error: CancellationException) {
             HttpDownloads.update(request.id) {
                 if (!it.status.active) it else it.copy(status = DownloadStatus.Interrupted,
-                    finishedAt = System.currentTimeMillis(), bytesPerSecond = 0)
+                    finishedAt = System.currentTimeMillis(), bytesPerSecond = 0, filesSkipped = skipped)
             }
             throw error
         } catch (error: Exception) {
             HttpDownloads.update(request.id) {
                 if (!it.status.active) it else it.copy(status = DownloadStatus.Failed,
-                    finishedAt = System.currentTimeMillis(), bytesPerSecond = 0,
+                    finishedAt = System.currentTimeMillis(), bytesPerSecond = 0, filesSkipped = skipped,
                     error = error.message ?: getString(R.string.download_failed))
             }
         }

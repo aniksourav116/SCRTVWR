@@ -16,26 +16,37 @@ internal class DownloadDestination private constructor(
     private val document: Uri?,
     val name: String = "",
 ) {
-    private val usedNames: MutableSet<String> by lazy { readNames() }
+    private val documents: MutableMap<String, ChildDocument> by lazy { readDocuments() }
 
     fun directory(name: String): DownloadDestination {
-        val safeName = uniqueName(name)
+        val safeName = checkedName(name)
         if (file != null) {
             val child = File(file, safeName)
-            if (!child.mkdir()) throw IOException("Cannot create folder: $safeName")
+            // Reusing an existing folder must not follow a link outside the chosen destination.
+            if (child.canonicalFile.parentFile != file.canonicalFile) throw IOException("Unsafe destination folder: $safeName")
+            if (!child.isDirectory && !child.mkdir() && !child.isDirectory) {
+                throw IOException("Cannot create or open folder: $safeName")
+            }
             return DownloadDestination(context, child, null, safeName)
+        }
+        documents[safeName]?.let { existing ->
+            if (!existing.isDirectory) throw IOException("A file already uses this folder name: $safeName")
+            return DownloadDestination(context, null, existing.uri, safeName)
         }
         val child = DocumentsContract.createDocument(
             context.contentResolver, requireNotNull(document), DocumentsContract.Document.MIME_TYPE_DIR, safeName,
         ) ?: throw IOException("Cannot create folder: $safeName")
+        documents[safeName] = ChildDocument(child, isDirectory = true)
         return DownloadDestination(context, null, child, safeName)
     }
 
-    fun pendingFile(name: String): PendingDownloadFile {
-        val safeName = uniqueName(name)
+    /** Null means a matching destination name already exists; do not request the remote file. */
+    fun pendingFile(name: String): PendingDownloadFile? {
+        val safeName = checkedName(name)
         val temporaryName = ".${UUID.randomUUID()}.part"
         if (file != null) {
             val target = File(file, safeName)
+            if (target.exists() || target.canonicalFile != target.absoluteFile) return null
             val temporary = File(file, temporaryName)
             return PendingDownloadFile(
                 name = safeName,
@@ -46,6 +57,7 @@ internal class DownloadDestination private constructor(
                 abort = { temporary.delete(); Unit },
             )
         }
+        if (safeName in documents) return null
         val resolver = context.contentResolver
         val temporary = DocumentsContract.createDocument(
             resolver, requireNotNull(document),
@@ -56,39 +68,44 @@ internal class DownloadDestination private constructor(
             name = safeName,
             open = { resolver.openOutputStream(temporary, "w") ?: throw IOException("Cannot write $safeName") },
             commit = {
-                if (DocumentsContract.renameDocument(resolver, temporary, safeName) == null) {
-                    throw IOException("Cannot save $safeName")
-                }
+                val saved = DocumentsContract.renameDocument(resolver, temporary, safeName)
+                    ?: throw IOException("Cannot save $safeName")
+                documents[safeName] = ChildDocument(saved, isDirectory = false)
             },
             abort = { DocumentsContract.deleteDocument(resolver, temporary); Unit },
         )
     }
 
-    private fun uniqueName(name: String): String {
+    private fun checkedName(name: String): String {
         if (name.isBlank() || name == "." || name == ".." || name.any { it == '/' || it == '\\' || it == '\u0000' }) {
             throw IOException("Unsafe file name from server")
         }
-        if (usedNames.add(name)) return name
-        val stem = name.substringBeforeLast('.', name).takeIf(String::isNotEmpty) ?: name
-        val extension = if (stem != name) ".${name.substringAfterLast('.')}" else ""
-        var index = 1
-        while (!usedNames.add("$stem ($index)$extension")) index++
-        return "$stem ($index)$extension"
+        return name
     }
 
-    private fun readNames(): MutableSet<String> = if (file != null) {
-        file.list()?.toMutableSet() ?: throw IOException("Cannot read destination folder")
-    } else {
-        val names = mutableSetOf<String>()
+    private fun readDocuments(): MutableMap<String, ChildDocument> {
+        val entries = mutableMapOf<String, ChildDocument>()
+        val parent = requireNotNull(document)
         val children = DocumentsContract.buildChildDocumentsUriUsingTree(
-            requireNotNull(document), DocumentsContract.getDocumentId(document),
+            parent, DocumentsContract.getDocumentId(parent),
         )
         val cursor = context.contentResolver.query(
-            children, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null,
+            children, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_MIME_TYPE),
+            null, null, null,
         ) ?: throw IOException("Cannot read destination folder")
-        cursor.use { while (it.moveToNext()) names += it.getString(0) }
-        names
+        cursor.use {
+            while (it.moveToNext()) {
+                entries[it.getString(0)] = ChildDocument(
+                    DocumentsContract.buildDocumentUriUsingTree(parent, it.getString(1)),
+                    it.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR,
+                )
+            }
+        }
+        return entries
     }
+
+    private data class ChildDocument(val uri: Uri, val isDirectory: Boolean)
 
     companion object {
         fun open(context: Context, path: String): DownloadDestination {

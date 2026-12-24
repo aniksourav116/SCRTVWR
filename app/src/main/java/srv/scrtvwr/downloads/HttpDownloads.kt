@@ -28,6 +28,7 @@ data class HttpDownload(
     val finishedAt: Long = 0,
     val bytesCopied: Long = 0,
     val filesCopied: Int = 0,
+    val filesSkipped: Int = 0,
     val filesTotal: Int = 0,
     val currentFile: String = "",
     val currentBytes: Long = 0,
@@ -84,7 +85,7 @@ object HttpDownloads {
 
     fun retry(context: Context, download: HttpDownload) {
         if (download.status.active || download.status == DownloadStatus.Completed) return
-        // A fresh copy uses a unique destination name and never overwrites an earlier attempt.
+        // Revisit the same destination, reusing folders and skipping files already present by name.
         enqueue(context, listOf(HttpDownload(
             source = download.source, name = download.name, isDirectory = download.isDirectory,
             destination = download.destination, destinationLabel = download.destinationLabel,
@@ -133,6 +134,7 @@ object HttpDownloads {
                 put("destination", d.destination); put("label", d.destinationLabel); put("status", d.status.name)
                 put("created", d.createdAt); put("started", d.startedAt); put("finished", d.finishedAt)
                 put("bytes", d.bytesCopied); put("files", d.filesCopied); put("total", d.filesTotal)
+                put("skipped", d.filesSkipped)
                 put("current", d.currentFile); put("currentBytes", d.currentBytes); put("currentTotal", d.currentTotal)
                 put("error", d.error)
                 put("outputName", d.outputName)
@@ -148,6 +150,7 @@ object HttpDownloads {
         destinationLabel = json.getString("label"), status = DownloadStatus.valueOf(json.getString("status")),
         createdAt = json.getLong("created"), startedAt = json.optLong("started"), finishedAt = json.optLong("finished"),
         bytesCopied = json.optLong("bytes"), filesCopied = json.optInt("files"), filesTotal = json.optInt("total"),
+        filesSkipped = json.optInt("skipped"),
         currentFile = json.optString("current"), currentBytes = json.optLong("currentBytes"),
         currentTotal = json.optLong("currentTotal", -1), error = json.optString("error"),
         outputName = json.optString("outputName"),

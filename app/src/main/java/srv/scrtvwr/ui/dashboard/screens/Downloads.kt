@@ -71,7 +71,13 @@ private fun DownloadCard(download: HttpDownload, onCancel: () -> Unit, onRetry: 
             Text(download.name, style = MaterialTheme.typography.titleMedium)
             Text(stringResource(download.status.label()), color = if (download.status == DownloadStatus.Failed)
                 MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
-            Text(stringResource(R.string.download_file_counts, download.filesCopied, download.filesTotal, bytes(download.bytesCopied)))
+            Text(
+                text = stringResource(R.string.download_file_counts, download.filesCopied, download.filesSkipped,
+                    download.filesTotal, bytes(download.bytesCopied)),
+                minLines = 2,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
             if (download.status == DownloadStatus.Scanning || download.status == DownloadStatus.Queued) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             } else if (download.status == DownloadStatus.Downloading && download.filesTotal > 0) {
@@ -79,7 +85,7 @@ private fun DownloadCard(download: HttpDownload, onCancel: () -> Unit, onRetry: 
                     (download.currentBytes.toDouble() / download.currentTotal).coerceIn(0.0, 1.0)
                 } else 0.0
                 LinearProgressIndicator(
-                    progress = { ((download.filesCopied + fraction) / download.filesTotal).toFloat().coerceIn(0f, 1f) },
+                    progress = { ((download.filesCopied + download.filesSkipped + fraction) / download.filesTotal).toFloat().coerceIn(0f, 1f) },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }

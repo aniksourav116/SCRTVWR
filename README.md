@@ -60,15 +60,17 @@ and tap **Paste here**; this also supports writable storage roots that Android's
 does not offer. Android storage permissions and protected-directory restrictions still apply.
 
 Folder downloads preserve subfolders, hidden files, and empty directories. Existing files
-are kept; duplicate names receive a numbered suffix. Transfers run sequentially in a
-foreground service and continue after leaving the browser. Tap the notification or open
+are skipped by name, regardless of size or contents; matching folders are reused and their
+contents are copied recursively. A file blocking a folder name reports an error. Transfers run
+sequentially in a foreground service and continue after leaving the browser. Tap the notification or open
 **Others → Downloads** for file counts, transferred bytes, average speed, current-file
 progress, source, destination, saved name, timestamps, cancellation, and retry.
 
 The latest 100 finished transfers remain in history across app restarts. Cancelling removes
 the current partial file when the storage provider permits, while completed files and created
-folders remain. A process kill can leave a hidden `.part` file. Retry starts a fresh copy
-with a unique name rather than resuming. [Android background transfer timeouts](https://developer.android.com/develop/background-work/services/fgs/timeout) stop the
+folders remain. A process kill can leave a hidden `.part` file. Retry reuses the same folder
+tree, skips existing files, and downloads missing files from the beginning.
+[Android background transfer timeouts](https://developer.android.com/develop/background-work/services/fgs/timeout) stop the
 service and mark remaining work interrupted. These downloads are saved files, independent
 of the media cache; clearing the cache or download history does not delete them.
 
@@ -124,11 +126,14 @@ are preserved. Screens that remain active can create new cached files afterward.
 For HTTP downloads, verify a single file, a folder with nested/hidden/empty subfolders, and
 multiple selected entries. Try the folder picker and browser copy/paste on internal storage
 and a removable volume. Repeat a download into the same directory and confirm existing files
-are unchanged. Cancel a large file, disconnect the server, fill the destination, and revoke
-the folder grant; check the tracker reports cancellation or failure and retry creates a new
-copy. Leave the app during a transfer, open the tracker through its notification, and restart
-the app after a completed transfer to check history. The unit coverage for HTTP output
-streams and scan cancellation is in `HttpDirectoryDownloadTest`.
+are unchanged, matching folders are reused, and the tracker counts skipped files without
+transferring them again. Cancel a large file, disconnect the server, fill the destination, and revoke
+the folder grant; check the tracker reports cancellation or failure and retry skips completed
+files while filling missing contents in existing folders. Leave the app during a transfer,
+open the tracker through its notification, and restart the app after a completed transfer
+to check history. The unit coverage for HTTP output
+streams and scan cancellation is in `HttpDirectoryDownloadTest`. Device tests for matching
+destination names and recursive folder reuse are in `DownloadDestinationTest`.
 
 From the repository folder, run these when you want to verify changes:
 

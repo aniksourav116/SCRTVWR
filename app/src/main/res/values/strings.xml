@@ -421,13 +421,13 @@
     <string name="download_destination_failed">Cannot write to the selected folder.</string>
     <string name="download_failed">Download failed.</string>
     <string name="download_queue_summary">Copying files from HTTP servers</string>
-    <string name="download_timeout">Android stopped the download after its background transfer time limit. Retry to start a new copy.</string>
-    <string name="download_interrupted">The download service stopped. Retry to start a new copy.</string>
+    <string name="download_timeout">Android stopped the download after its background transfer time limit. Retry to copy missing files.</string>
+    <string name="download_interrupted">The download service stopped. Retry to copy missing files.</string>
     <string name="download_summary">%1$d active · %2$d completed · %3$d failed or interrupted</string>
     <string name="download_history_hint">The latest 100 finished transfers are saved. Clearing history keeps downloaded files.</string>
     <string name="download_clear_history">Clear finished history</string>
     <string name="download_empty">No downloads yet. Enable Show file actions in Others, then choose Download / copy on an HTTP file or folder.</string>
-    <string name="download_file_counts">%1$d / %2$d files · %3$s transferred</string>
+    <string name="download_file_counts">%1$d copied · %2$d skipped · %3$d files total · %4$s transferred</string>
     <string name="download_file_progress">%1$s / %2$s · %3$s/s average</string>
     <string name="download_unknown_size">unknown size</string>
     <string name="download_details">Details</string>
@@ -439,7 +439,7 @@
     <string name="download_started">Started: %1$s</string>
     <string name="download_finished">Finished: %1$s</string>
     <string name="download_elapsed">Elapsed: %1$d seconds</string>
-    <string name="download_retry_hint">Completed files are kept. Retry starts a fresh copy with a new name when needed; it does not resume. An interrupted transfer may leave a .part file that can be deleted.</string>
+    <string name="download_retry_hint">Retry reuses matching folders and skips existing file names, regardless of size or contents. Missing files start from the beginning. An interrupted transfer may leave a .part file that can be deleted.</string>
     <string name="download_status_queued">Queued</string>
     <string name="download_status_scanning">Scanning folders…</string>
     <string name="download_status_downloading">Downloading</string>
