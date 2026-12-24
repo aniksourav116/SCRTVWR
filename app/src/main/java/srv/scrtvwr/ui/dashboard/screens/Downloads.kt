@@ -24,6 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import srv.scrtvwr.R
@@ -82,11 +83,15 @@ private fun DownloadCard(download: HttpDownload, onCancel: () -> Unit, onRetry: 
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
-            if (download.currentFile.isNotEmpty() && download.status.active) {
-                Text(download.currentFile, style = MaterialTheme.typography.bodyMedium)
+            if (download.status == DownloadStatus.Downloading) {
                 val total = if (download.currentTotal >= 0) bytes(download.currentTotal) else stringResource(R.string.download_unknown_size)
-                Text(stringResource(R.string.download_file_progress, bytes(download.currentBytes), total,
-                    bytes(download.bytesPerSecond)))
+                Text(
+                    text = if (download.currentFile.isNotEmpty()) stringResource(R.string.download_file_progress,
+                        bytes(download.currentBytes), total, bytes(download.bytesPerSecond)) else "",
+                    minLines = 1,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
             if (download.error.isNotBlank()) Text(download.error, color = MaterialTheme.colorScheme.error)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -114,6 +119,17 @@ private fun DownloadCard(download: HttpDownload, onCancel: () -> Unit, onRetry: 
                         }
                     }
                 }
+            }
+            if (download.status.active) {
+                // Reserve one line between files so changing names cannot resize the queue cards.
+                Text(
+                    text = download.currentFile,
+                    modifier = Modifier.fillMaxWidth(),
+                    style = MaterialTheme.typography.bodyMedium,
+                    minLines = 1,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
