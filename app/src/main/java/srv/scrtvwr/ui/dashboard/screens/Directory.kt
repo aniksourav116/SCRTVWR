@@ -251,6 +251,7 @@ fun Directory(
         onMediaFilterChange = viewModel::setMediaFilter,
         onSortOrderChange = viewModel::setSortOrder,
         onPurgeModeChange = viewModel::setPurgeMode,
+        onReloadPurgeSizes = viewModel::reloadPurgeSizes,
         onOpenDirectory = viewModel::openDirectory,
         onOpenRecentDirectory = viewModel::openDirectoryPath,
         onOpenMedia = { entry ->
@@ -324,6 +325,7 @@ fun DirectoryScreen(
     onSearchOptionsChange: (DirectorySearchOptions) -> Unit = {},
     onColumnsChange: (Int) -> Unit = {},
     onPurgeModeChange: (Boolean) -> Unit = {},
+    onReloadPurgeSizes: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var moreMenuExpanded by remember { mutableStateOf(false) }
@@ -482,6 +484,21 @@ fun DirectoryScreen(
                     selected = uiState.isPurgeModeActive,
                     onClick = { onPurgeModeChange(!uiState.isPurgeModeActive) },
                     label = { Text(stringResource(R.string.purge_mode)) },
+                    trailingIcon = if (uiState.isPurgeModeActive) {
+                        {
+                            IconButton(
+                                onClick = onReloadPurgeSizes,
+                                enabled = !uiState.isLoading && !uiState.isCalculatingDirectorySizes,
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(
+                                    Icons.Default.Refresh,
+                                    contentDescription = stringResource(R.string.purge_mode_reload),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    } else null,
                 )
             }
             if (searchVisible || uiState.isSearching) {

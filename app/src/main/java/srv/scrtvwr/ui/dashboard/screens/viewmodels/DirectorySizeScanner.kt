@@ -14,34 +14,60 @@ data class DirectorySize(
     val status: DirectorySizeStatus = DirectorySizeStatus.Pending,
 )
 
-/** A fresh scanner per listing avoids stale totals after file operations or a refresh. */
-internal class DirectorySizeScanner(root: File) {
+/** Shared totals survive listing changes; only an explicit reload replaces measured values. */
+internal class DirectorySizeScanner(
+    root: File,
+    private val totals: MutableMap<String, DirectorySize> = HashMap(),
+) {
     private val originalRoot = root.absoluteFile
     private val root = root.canonicalFile
-    private val totals = HashMap<String, DirectorySize>()
+
+    fun cached(directory: File): DirectorySize? = try {
+        totals[key(directory)]
+    } catch (_: IOException) { null } catch (_: SecurityException) { null }
+
+    private fun key(directory: File): String =
+        if (directory.absoluteFile == originalRoot) root.path else
+            directory.absoluteFile.parentFile?.canonicalFile?.resolve(directory.name)?.path ?: directory.canonicalPath
 
     /** Counts all files, including hidden files, without opening their contents or archives. */
-    suspend fun measure(directory: File): DirectorySize {
+    suspend fun measure(
+        directory: File,
+        recalculate: Boolean = false,
+        onCalculated: suspend () -> Unit = {},
+    ): DirectorySize {
         val context = currentCoroutineContext()
         context.ensureActive()
+        val identity = try {
+            key(directory)
+        } catch (_: IOException) {
+            return DirectorySize(status = DirectorySizeStatus.Unavailable)
+        } catch (_: SecurityException) {
+            return DirectorySize(status = DirectorySizeStatus.Unavailable)
+        }
+        if (!recalculate) totals[identity]?.let { return it }
+        suspend fun remember(path: String, size: DirectorySize): DirectorySize {
+            totals[path] = size
+            onCalculated()
+            return size
+        }
         val target = try {
             val canonical = directory.canonicalFile
             // Canonicalize the parent separately so aliases of the storage root still work,
             // while a listed folder that is itself a symbolic link is skipped.
             val expected = directory.absoluteFile.parentFile?.canonicalFile?.resolve(directory.name)
             if (directory.absoluteFile != originalRoot && expected != canonical) {
-                return DirectorySize(status = DirectorySizeStatus.Skipped)
+                return remember(identity, DirectorySize(status = DirectorySizeStatus.Skipped))
             }
             canonical
         } catch (_: IOException) {
-            return DirectorySize(status = DirectorySizeStatus.Unavailable)
+            return remember(identity, DirectorySize(status = DirectorySizeStatus.Unavailable))
         } catch (_: SecurityException) {
-            return DirectorySize(status = DirectorySizeStatus.Unavailable)
+            return remember(identity, DirectorySize(status = DirectorySizeStatus.Unavailable))
         }
         if (!target.isWithin(root) || isSystemManagedDirectory(target, root)) {
-            return DirectorySize(status = DirectorySizeStatus.Skipped)
+            return remember(identity, DirectorySize(status = DirectorySizeStatus.Skipped))
         }
-        totals[target.path]?.let { return it }
 
         // Explicit stack keeps deeply nested folders from exhausting the JVM call stack.
         val pending = ArrayDeque<Frame>()
@@ -54,7 +80,7 @@ internal class DirectorySizeScanner(root: File) {
                     frame.directory.listFiles()
                 } catch (_: SecurityException) { null }
                 if (frame.children == null) {
-                    totals[frame.directory.path] = DirectorySize(status = DirectorySizeStatus.Unavailable)
+                    remember(frame.directory.path, DirectorySize(status = DirectorySizeStatus.Unavailable))
                     pending.removeLast()
                     pending.lastOrNull()?.partial = true
                     continue
@@ -64,7 +90,7 @@ internal class DirectorySizeScanner(root: File) {
             if (frame.index == children.size) {
                 val result = DirectorySize(frame.bytes,
                     if (frame.partial) DirectorySizeStatus.Partial else DirectorySizeStatus.Complete)
-                totals[frame.directory.path] = result
+                remember(frame.directory.path, result)
                 pending.removeLast()
                 pending.lastOrNull()?.include(result)
                 continue
@@ -75,8 +101,9 @@ internal class DirectorySizeScanner(root: File) {
                 if (child.canonicalPath != child.absolutePath || !child.isWithin(root) ||
                     isSystemManagedDirectory(child, root)) {
                     frame.partial = true
+                    if (child.isDirectory) remember(child.path, DirectorySize(status = DirectorySizeStatus.Skipped))
                 } else if (child.isDirectory) {
-                    val cached = totals[child.path]
+                    val cached = if (recalculate) null else totals[child.path]
                     if (cached != null) frame.include(cached) else pending.add(Frame(child))
                 } else if (child.isFile && child.canRead()) {
                     frame.bytes += child.length()

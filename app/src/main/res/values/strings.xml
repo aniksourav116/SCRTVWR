@@ -404,7 +404,8 @@
     <string name="cache_archive_limit">Archive cache limit</string>
     <string name="cache_archive_summary">Downloaded ZIP, RAR, CBZ, and CBR files.</string>
     <string name="purge_mode">Purge Mode</string>
-    <string name="purge_mode_description">Internal storage folder totals include hidden files and subfolders. Android system-managed folders and symbolic links are skipped. Use Largest first to find large folders.</string>
+    <string name="purge_mode_description">Folder totals are saved, including hidden files and subfolders. Tap the reload icon in Purge Mode to recalculate this folder and its subfolders. Android system-managed folders and symbolic links are skipped.</string>
+    <string name="purge_mode_reload">Recalculate folder sizes</string>
     <string name="purge_mode_calculating">Calculating folder sizes…</string>
     <string name="purge_size_pending">Calculating…</string>
     <string name="purge_size_partial">≥ %1$s · incomplete</string>

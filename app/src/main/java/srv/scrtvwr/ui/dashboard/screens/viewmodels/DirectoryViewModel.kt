@@ -7,6 +7,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -16,6 +17,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import srv.scrtvwr.R
 import srv.scrtvwr.media.MediaPaths
 import srv.scrtvwr.media.MediaPreviewLoader
@@ -105,6 +108,8 @@ class DirectoryViewModel(
     val uiState: StateFlow<DirectoryUiState> = _uiState.asStateFlow()
     private var scanJob: Job? = null
     private var scanKey: DirectoryScanKey? = null
+    private val directorySizeCache = DirectorySizeCache(File(application.filesDir, "purge-directory-sizes.bin"))
+    private val directorySizeMutex = Mutex()
     private val scrollPositions = mutableMapOf<String, DirectoryScrollPosition>()
 
     init {
@@ -173,6 +178,18 @@ class DirectoryViewModel(
             )
         }
         scanDirectory()
+    }
+
+    fun reloadPurgeSizes() {
+        val state = _uiState.value
+        if (!state.isPurgeModeActive || state.isLoading || state.isCalculatingDirectorySizes) return
+        scanJob?.cancel()
+        scanKey = state.scanKey
+        _uiState.update { it.copy(isCalculatingDirectorySizes = true) }
+        scanJob = viewModelScope.launch {
+            // Reload sizes directly without repeating a potentially recursive directory search.
+            publishLocalListing(state, state.directoryListing, recalculatePurgeSizes = true)
+        }
     }
 
     fun openDirectory(entry: DirectoryEntry) {
@@ -520,40 +537,66 @@ class DirectoryViewModel(
         }
     }
 
-    private suspend fun publishLocalListing(request: DirectoryUiState, listing: DirectoryListing) {
+    private suspend fun publishLocalListing(
+        request: DirectoryUiState,
+        listing: DirectoryListing,
+        recalculatePurgeSizes: Boolean = false,
+    ) {
         if (!request.isPurgeModeActive || !listing.canRead) {
             publishListing(request, listing)
             return
         }
-        val sizedListing = listing.copy(entries = listing.entries.map { entry ->
-            if (entry.isDirectory) entry.copy(directorySize = DirectorySize()) else entry
-        })
-        val folders = sizedListing.entries.filter { it.isDirectory }
-        publishListing(request, sizedListing, isCalculatingDirectorySizes = folders.isNotEmpty())
         withContext(Dispatchers.IO) {
-            val sizes = HashMap<String, DirectorySize>()
-            var lastPublished = System.nanoTime()
-            fun snapshot(): DirectoryListing = listing.copy(entries = sizedListing.entries.map { entry ->
-                sizes[entry.path]?.let { entry.copy(directorySize = it) } ?: entry
-            })
-            val scanner = try {
-                DirectorySizeScanner(File(requireNotNull(request.internalStorageRoot)))
-            } catch (_: IOException) { null } catch (_: SecurityException) { null }
-            for (folder in folders) {
-                currentCoroutineContext().ensureActive()
-                sizes[folder.path] = scanner?.measure(File(folder.path))
-                    ?: DirectorySize(status = DirectorySizeStatus.Unavailable)
-                // Batch quick completions so large search results do not rebuild the UI per folder.
-                val now = System.nanoTime()
-                if (now - lastPublished >= 100_000_000L) {
-                    publishListing(request, snapshot(), isCalculatingDirectorySizes = true)
-                    lastPublished = now
+            directorySizeMutex.withLock {
+                directorySizeCache.load()
+                val scanner = try {
+                    DirectorySizeScanner(File(requireNotNull(request.internalStorageRoot)), directorySizeCache.totals)
+                } catch (_: IOException) { null } catch (_: SecurityException) { null }
+                fun snapshot(): DirectoryListing = listing.copy(entries = listing.entries.map { entry ->
+                    if (!entry.isDirectory) entry else entry.copy(directorySize =
+                        scanner?.cached(File(entry.path)) ?: DirectorySize(status =
+                            if (scanner == null) DirectorySizeStatus.Unavailable else DirectorySizeStatus.Pending))
+                })
+                suspend fun show(calculating: Boolean, sort: Boolean = false) {
+                    val snapshot = snapshot()
+                    val result = if (sort) snapshot.copy(entries = snapshot.entries.sortedForPurgeMode(request.effectiveSortOrder))
+                        else snapshot
+                    // Dispatching back also checks cancellation before an obsolete scan can publish.
+                    withContext(Dispatchers.Main.immediate) {
+                        publishListing(request, result, isCalculatingDirectorySizes = calculating)
+                    }
                 }
+                val missing = listing.entries.filter { it.isDirectory && scanner?.cached(File(it.path)) == null }
+                val calculate = scanner != null && (recalculatePurgeSizes || missing.isNotEmpty())
+                show(calculating = calculate, sort = !calculate)
+                if (!calculate || scanner == null) return@withLock
+
+                var changed = false
+                var lastPublished = System.nanoTime()
+                val onCalculated: suspend () -> Unit = {
+                    changed = true
+                    // Recursive scans cache every completed subfolder, including search results.
+                    val now = System.nanoTime()
+                    if (now - lastPublished >= 100_000_000L) {
+                        show(calculating = true)
+                        lastPublished = now
+                    }
+                }
+                try {
+                    if (recalculatePurgeSizes) {
+                        // Keep previous totals visible until each replacement is complete.
+                        scanner.measure(File(request.currentPath), recalculate = true, onCalculated = onCalculated)
+                    } else {
+                        for (folder in missing) {
+                            scanner.measure(File(folder.path), onCalculated = onCalculated)
+                        }
+                    }
+                } finally {
+                    // Retain completed descendants even when navigation cancels the parent scan.
+                    if (changed) withContext(NonCancellable) { directorySizeCache.save() }
+                }
+                show(calculating = false, sort = true)
             }
-            currentCoroutineContext().ensureActive()
-            // Reorder once at the end so rows do not keep moving while totals arrive.
-            val completed = snapshot()
-            publishListing(request, completed.copy(entries = completed.entries.sortedForPurgeMode(request.effectiveSortOrder)))
         }
     }
 

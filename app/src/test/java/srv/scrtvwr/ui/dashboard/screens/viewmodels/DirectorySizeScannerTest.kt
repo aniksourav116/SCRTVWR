@@ -99,6 +99,59 @@ class DirectorySizeScannerTest {
     }
 
     @Test
+    fun savedDescendantsAreReusedAcrossScannersUntilExplicitReload() = runBlocking {
+        val root = temporaryFolder.newFolder("internal")
+        val file = root.resolve("photos/nested/file.bin").apply { writeSizedFile(4) }
+        val totals = HashMap<String, DirectorySize>()
+        DirectorySizeScanner(root, totals).measure(root)
+        file.writeSizedFile(9)
+
+        val scanner = DirectorySizeScanner(root, totals)
+        var calculations = 0
+        assertEquals(4L, scanner.measure(root.resolve("photos/nested")) { calculations++ }.bytes)
+        assertEquals(4L, scanner.measure(root.resolve("photos")) { calculations++ }.bytes)
+        assertEquals(4L, scanner.measure(root) { calculations++ }.bytes)
+        assertEquals(0, calculations)
+        assertEquals(DirectorySize(4, DirectorySizeStatus.Complete), scanner.cached(root.resolve("photos/nested")))
+    }
+
+    @Test
+    fun explicitReloadReplacesAllDescendantsAndKeepsPreviousParentVisibleUntilComplete() = runBlocking {
+        val root = temporaryFolder.newFolder("internal")
+        val file = root.resolve("photos/nested/file.bin").apply { writeSizedFile(4) }
+        val scanner = DirectorySizeScanner(root)
+        scanner.measure(root)
+        file.writeSizedFile(9)
+
+        var sawPreviousParent = false
+        val result = scanner.measure(root, recalculate = true) {
+            if (scanner.cached(root.resolve("photos/nested"))?.bytes == 9L && scanner.cached(root)?.bytes == 4L) {
+                sawPreviousParent = true
+            }
+        }
+        assertTrue(sawPreviousParent)
+        assertEquals(9L, result.bytes)
+        assertEquals(9L, scanner.cached(root.resolve("photos"))?.bytes)
+        assertEquals(9L, scanner.cached(root.resolve("photos/nested"))?.bytes)
+    }
+
+    @Test
+    fun cancellingAParentKeepsCompletedDescendantsWithoutSavingIncompleteTotals() = runBlocking {
+        val root = temporaryFolder.newFolder("internal")
+        root.resolve("photos/nested/file.bin").writeSizedFile(4)
+        val totals = HashMap<String, DirectorySize>()
+        val job = launch(start = CoroutineStart.UNDISPATCHED) {
+            DirectorySizeScanner(root, totals).measure(root) { currentCoroutineContext().cancel() }
+        }
+        job.join()
+        assertTrue(job.isCancelled)
+        val scanner = DirectorySizeScanner(root, totals)
+        assertEquals(DirectorySize(4, DirectorySizeStatus.Complete), scanner.cached(root.resolve("photos/nested")))
+        assertEquals(null, scanner.cached(root.resolve("photos")))
+        assertEquals(null, scanner.cached(root))
+    }
+
+    @Test
     fun sizeSortingOrdersFoldersByTotalsAndKeepsUnknownFoldersLast() {
         val small = folder("small", DirectorySize(1, DirectorySizeStatus.Complete))
         val large = folder("large", DirectorySize(100, DirectorySizeStatus.Partial))
