@@ -243,7 +243,11 @@ fun Directory(
         onSearchQueryChange = viewModel::updateSearchQuery,
         onSearchOptionsChange = viewModel::setSearchOptions,
         onViewModeChange = viewModel::setViewMode,
-        onTimelineColumnsChange = viewModel::setTimelineColumns,
+        onColumnsChange = if (uiState.viewMode == DirectoryViewMode.Timeline) {
+            viewModel::setTimelineColumns
+        } else {
+            viewModel::setGridColumns
+        },
         onMediaFilterChange = viewModel::setMediaFilter,
         onSortOrderChange = viewModel::setSortOrder,
         onPurgeModeChange = viewModel::setPurgeMode,
@@ -318,7 +322,7 @@ fun DirectoryScreen(
     onMoveSelected: () -> Unit = {},
     onDeleteSelected: () -> Unit = {},
     onSearchOptionsChange: (DirectorySearchOptions) -> Unit = {},
-    onTimelineColumnsChange: (Int) -> Unit = {},
+    onColumnsChange: (Int) -> Unit = {},
     onPurgeModeChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -576,7 +580,7 @@ fun DirectoryScreen(
                     onRequestDeleteEntry = { entryPendingDeletion = it },
                     onCopyLink = onCopyLink,
                     onLoadEntryDetails = onLoadEntryDetails,
-                    onTimelineColumnsChange = onTimelineColumnsChange,
+                    onColumnsChange = onColumnsChange,
                     onRetry = onRefresh,
                     onClearSearch = {
                         onSearchQueryChange("")
@@ -1308,7 +1312,7 @@ private fun DirectoryGrid(
     onRequestDeleteEntry: (DirectoryEntry) -> Unit,
     onCopyLink: (String) -> Unit,
     onLoadEntryDetails: suspend (DirectoryEntry) -> Unit,
-    onTimelineColumnsChange: (Int) -> Unit,
+    onColumnsChange: (Int) -> Unit,
     onRetry: () -> Unit,
     onClearSearch: () -> Unit,
     onToggleSelection: (DirectoryEntry) -> Unit,
@@ -1317,9 +1321,9 @@ private fun DirectoryGrid(
     val coroutineScope = rememberCoroutineScope()
     val directoryPath = uiState.currentPath
     val isTimeline = uiState.viewMode == DirectoryViewMode.Timeline
-    val columns = (if (isTimeline) uiState.timelineColumns else uiState.defaultGridColumns).coerceIn(1, 5)
+    val columns = (if (isTimeline) uiState.timelineColumns else uiState.gridColumns).coerceIn(1, 5)
     val currentColumns by rememberUpdatedState(columns)
-    val updateColumns by rememberUpdatedState(onTimelineColumnsChange)
+    val updateColumns by rememberUpdatedState(onColumnsChange)
     var expandedTimestamps by rememberSaveable(directoryPath, uiState.directoryGroupToleranceSeconds) {
         mutableStateOf(longArrayOf())
     }
@@ -1382,28 +1386,26 @@ private fun DirectoryGrid(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        if (isTimeline) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    stringResource(R.string.timeline_zoom_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(onClick = { updateColumns(columns + 1) }, enabled = columns < 5) {
-                    Icon(Icons.Default.ZoomOut, stringResource(R.string.timeline_zoom_out))
-                }
-                Text(
-                    if (columns == 1) stringResource(R.string.timeline_one_column)
-                    else stringResource(R.string.timeline_columns, columns),
-                    style = MaterialTheme.typography.labelMedium,
-                )
-                IconButton(onClick = { updateColumns(columns - 1) }, enabled = columns > 1) {
-                    Icon(Icons.Default.ZoomIn, stringResource(R.string.timeline_zoom_in))
-                }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                stringResource(if (isTimeline) R.string.timeline_zoom_hint else R.string.grid_zoom_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(onClick = { updateColumns(columns + 1) }, enabled = columns < 5) {
+                Icon(Icons.Default.ZoomOut, stringResource(R.string.timeline_zoom_out))
+            }
+            Text(
+                if (columns == 1) stringResource(R.string.timeline_one_column)
+                else stringResource(R.string.timeline_columns, columns),
+                style = MaterialTheme.typography.labelMedium,
+            )
+            IconButton(onClick = { updateColumns(columns - 1) }, enabled = columns > 1) {
+                Icon(Icons.Default.ZoomIn, stringResource(R.string.timeline_zoom_in))
             }
         }
         BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -1411,8 +1413,8 @@ private fun DirectoryGrid(
             LazyVerticalGrid(
                 state = gridState,
                 columns = GridCells.Fixed(columns),
-                modifier = Modifier.fillMaxSize().then(
-                    if (isTimeline) Modifier.pointerInput(Unit) {
+                modifier = Modifier.fillMaxSize()
+                    .pointerInput(isTimeline) {
                         awaitEachGesture {
                             awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                             var zoom = 1f
@@ -1442,8 +1444,7 @@ private fun DirectoryGrid(
                                 if (pinching) event.changes.forEach { it.consume() }
                             } while (event.changes.any { it.pressed })
                         }
-                    } else Modifier,
-                ),
+                    },
                 contentPadding = PaddingValues(top = 4.dp, bottom = uiState.listBottomPadding),
                 horizontalArrangement = Arrangement.spacedBy(if (isTimeline) 2.dp else 10.dp),
                 verticalArrangement = Arrangement.spacedBy(if (isTimeline) 2.dp else 14.dp),
@@ -1580,7 +1581,6 @@ private fun DirectoryGrid(
                             null
                         },
                         selected = entry.path in uiState.selectedPaths,
-                        thumbnailOnly = isTimeline && !entry.isDirectory && entry.mediaType != DirectoryMediaType.Other,
                         actions = if (!uiState.isSelecting && (showFileActions || MediaPaths.link(entry.path) != null)) {
                             {
                                 DirectoryEntryActionMenu(
@@ -1668,9 +1668,8 @@ private fun DirectoryTimestampGroupCard(
     val count = pluralStringResource(R.plurals.timeline_group_count, group.entries.size, group.entries.size)
     val expandLabel = stringResource(R.string.timeline_expand_group)
     DirectoryGridCard(
-        title = "${formatTimelineTimestamp(group.timestampSeconds)} · $count",
-        subtitle = "",
-        thumbnailOnly = true,
+        title = firstEntry.name,
+        subtitle = "${formatTimelineTimestamp(group.timestampSeconds)} · $count",
         onClick = onClick,
         onLongClick = onLongClick,
         thumbnail = {
@@ -1875,7 +1874,6 @@ private fun DirectoryGridCard(
     onClick: (() -> Unit)?,
     onLongClick: (() -> Unit)? = null,
     selected: Boolean = false,
-    thumbnailOnly: Boolean = false,
     actions: (@Composable () -> Unit)? = null,
 ) {
     Column(
@@ -1883,9 +1881,8 @@ private fun DirectoryGridCard(
             .fillMaxWidth()
             .clip(MaterialTheme.shapes.small)
             .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
-            .then(if (thumbnailOnly) Modifier.semantics { contentDescription = title } else Modifier)
             .entryClickable(onClick, onLongClick, selected)
-            .padding(if (thumbnailOnly) 0.dp else 4.dp),
+            .padding(4.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Box {
@@ -1897,19 +1894,17 @@ private fun DirectoryGridCard(
                 }
             }
         }
-        if (!thumbnailOnly) {
-            MiddleEllipsizedText(
-                text = title,
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-            )
-            Text(
-                text = subtitle,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        MiddleEllipsizedText(
+            text = title,
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+        )
+        Text(
+            text = subtitle,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

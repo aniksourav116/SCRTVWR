@@ -19,13 +19,14 @@
     <string name="default_directory_view_mode">Default directory view</string>
     <string name="default_directory_view_mode_summary">Start browsing in List, Grid, or Grouped view.</string>
     <string name="default_directory_grid_columns">Default grid columns</string>
-    <string name="default_directory_grid_columns_summary">Columns in Grid and Grouped views, from 1 to 5. Pinch to adjust columns while browsing in Grouped view.</string>
+    <string name="default_directory_grid_columns_summary">Columns in Grid and Grouped views, from 1 to 5. Pinch to adjust columns while browsing in either view.</string>
     <string name="directory_view">Directory view</string>
     <string name="timeline_zoom_in">Zoom in</string>
     <string name="timeline_zoom_out">Zoom out</string>
     <string name="timeline_columns">%1$d columns</string>
     <string name="timeline_one_column">1 column</string>
     <string name="timeline_zoom_hint">Pinch to zoom · Grouped by timestamp</string>
+    <string name="grid_zoom_hint">Pinch to zoom</string>
     <string name="timeline_unknown_time">Unknown time</string>
     <string name="timeline_group_tap_action">Grouped view tap action</string>
     <string name="timeline_group_tolerance">Grouped view timestamp tolerance</string>

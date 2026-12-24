@@ -81,7 +81,8 @@ class DirectoryViewModel(
             viewMode = savedStateHandle.get<String>(STATE_VIEW_MODE)
                 ?.let { value -> DirectoryViewMode.entries.firstOrNull { it.name == value } }
                 ?: appliedDefaultViewMode,
-            defaultGridColumns = appliedDefaultGridColumns,
+            gridColumns = (savedStateHandle.get<Int>(STATE_GRID_COLUMNS) ?: appliedDefaultGridColumns)
+                .coerceIn(DIRECTORY_GRID_COLUMNS_RANGE),
             timelineColumns = (savedStateHandle.get<Int>(STATE_TIMELINE_COLUMNS) ?: appliedDefaultGridColumns)
                 .coerceIn(DIRECTORY_GRID_COLUMNS_RANGE),
             mediaFilter = savedStateHandle.get<String>(STATE_MEDIA_FILTER)
@@ -120,6 +121,12 @@ class DirectoryViewModel(
     fun setViewMode(mode: DirectoryViewMode) {
         savedStateHandle[STATE_VIEW_MODE] = mode.name
         _uiState.update { it.copy(viewMode = mode) }
+    }
+
+    fun setGridColumns(columns: Int) {
+        val bounded = columns.coerceIn(DIRECTORY_GRID_COLUMNS_RANGE)
+        savedStateHandle[STATE_GRID_COLUMNS] = bounded
+        _uiState.update { it.copy(gridColumns = bounded) }
     }
 
     fun setTimelineColumns(columns: Int) {
@@ -260,6 +267,7 @@ class DirectoryViewModel(
         }
         if (defaultGridColumns != appliedDefaultGridColumns) {
             appliedDefaultGridColumns = defaultGridColumns
+            setGridColumns(defaultGridColumns)
             setTimelineColumns(defaultGridColumns)
         }
         val servers = preferences.getConnectedHttpServers()
@@ -270,7 +278,6 @@ class DirectoryViewModel(
         }
         _uiState.update {
             it.copy(
-                defaultGridColumns = defaultGridColumns,
                 showHiddenFiles = preferences.getShowHiddenFiles(),
                 showDirectoryFileActions = preferences.getShowDirectoryFileActions(),
                 // Turning file actions off ends a selection, which has nothing left to act on.
@@ -613,6 +620,7 @@ class DirectoryViewModel(
         const val STATE_MAX_SIZE = "search_max_size"
         const val STATE_MODIFIED_DAYS = "search_modified_days"
         const val STATE_VIEW_MODE = "directory_view_mode"
+        const val STATE_GRID_COLUMNS = "directory_grid_columns"
         const val STATE_TIMELINE_COLUMNS = "directory_timeline_columns"
         const val STATE_MEDIA_FILTER = "directory_media_filter"
         const val STATE_PURGE_MODE = "directory_purge_mode"
@@ -634,7 +642,7 @@ data class DirectoryUiState(
     val searchedDirectories: Int = 0,
     val directoryListing: DirectoryListing = DirectoryListing(entries = emptyList()),
     val viewMode: DirectoryViewMode = DEFAULT_DIRECTORY_VIEW_MODE,
-    val defaultGridColumns: Int = DEFAULT_DIRECTORY_GRID_COLUMNS,
+    val gridColumns: Int = DEFAULT_DIRECTORY_GRID_COLUMNS,
     val timelineColumns: Int = DEFAULT_DIRECTORY_GRID_COLUMNS,
     val mediaFilter: DirectoryMediaFilter = DirectoryMediaFilter.All,
     /** The saved order; [effectiveSortOrder] is the one the listing is in. */
