@@ -65,6 +65,20 @@ It offers installed apps for a local file or remote URL. Individual images insid
 do not have a standalone file to hand to another app. Password-protected URLs may require the
 other app to sign in separately.
 
+## Purge Mode
+
+In the directory browser, enable **Purge Mode** while browsing internal shared storage to
+see each folder's total file size, including hidden files and nested folders. Sizes appear as
+folders finish scanning; use **Largest first** or **Smallest first** to sort by those totals.
+List, grid, and timeline views show the totals. The mode is unavailable on SD cards, USB
+storage, and HTTP servers.
+
+The scan skips the internal storage `Android` tree and symbolic links. Unreadable folders
+show **Size unavailable**; incomplete totals show **≥** and **incomplete**. These are file
+byte totals, not allocated disk space or app-private system storage usage. Refresh to
+recalculate after changes outside the app. Existing file actions and delete confirmations
+continue to apply; enable file actions in Settings to delete folders.
+
 ## Cache controls
 
 Under Settings, **Media cache** shows thumbnails, viewer copies, archives, temporary downloads,

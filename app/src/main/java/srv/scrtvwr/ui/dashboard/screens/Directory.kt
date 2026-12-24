@@ -150,6 +150,7 @@ import srv.scrtvwr.MediaViewerActivity
 import srv.scrtvwr.VideoPlayerActivity
 import srv.scrtvwr.R
 import srv.scrtvwr.ui.dashboard.screens.viewmodels.DirectoryEntry
+import srv.scrtvwr.ui.dashboard.screens.viewmodels.DirectorySizeStatus
 import srv.scrtvwr.ui.dashboard.screens.viewmodels.DirectoryFileOperation
 import srv.scrtvwr.ui.dashboard.screens.viewmodels.DirectoryFileOperationStatus
 import srv.scrtvwr.ui.dashboard.screens.viewmodels.DirectoryListing
@@ -245,6 +246,7 @@ fun Directory(
         onTimelineColumnsChange = viewModel::setTimelineColumns,
         onMediaFilterChange = viewModel::setMediaFilter,
         onSortOrderChange = viewModel::setSortOrder,
+        onPurgeModeChange = viewModel::setPurgeMode,
         onOpenDirectory = viewModel::openDirectory,
         onOpenRecentDirectory = viewModel::openDirectoryPath,
         onOpenMedia = { entry ->
@@ -317,6 +319,7 @@ fun DirectoryScreen(
     onDeleteSelected: () -> Unit = {},
     onSearchOptionsChange: (DirectorySearchOptions) -> Unit = {},
     onTimelineColumnsChange: (Int) -> Unit = {},
+    onPurgeModeChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var moreMenuExpanded by remember { mutableStateOf(false) }
@@ -431,6 +434,18 @@ fun DirectoryScreen(
             onOpenDirectory = onOpenRecentDirectory,
         )
 
+        if (uiState.isPurgeModeActive) {
+            Text(
+                stringResource(R.string.purge_mode_description),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (uiState.isCalculatingDirectorySizes) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+                Text(stringResource(R.string.purge_mode_calculating), style = MaterialTheme.typography.bodySmall)
+            }
+        }
+
         if (searchVisible || uiState.isSearching) {
             DirectorySearchField(
                 query = uiState.searchQuery,
@@ -458,6 +473,13 @@ fun DirectoryScreen(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (uiState.purgeModeAvailable) {
+                FilterChip(
+                    selected = uiState.isPurgeModeActive,
+                    onClick = { onPurgeModeChange(!uiState.isPurgeModeActive) },
+                    label = { Text(stringResource(R.string.purge_mode)) },
+                )
+            }
             if (searchVisible || uiState.isSearching) {
                 DirectorySearchControls(uiState.searchOptions, onSearchOptionsChange)
             }
@@ -1527,8 +1549,11 @@ private fun DirectoryGrid(
                     val style = entry.entryVisualStyle()
                     DirectoryGridCard(
                         title = entry.name,
-                        subtitle = if (uiState.isSearching && uiState.searchOptions.includeSubfolders)
-                            MediaPaths.parent(entry.path).orEmpty() else entry.typeText(),
+                        subtitle = if (uiState.isPurgeModeActive && uiState.isSearching && uiState.searchOptions.includeSubfolders)
+                            "${MediaPaths.parent(entry.path).orEmpty()} · ${entry.supportingText()}"
+                            else if (uiState.isPurgeModeActive) entry.supportingText()
+                            else if (uiState.isSearching && uiState.searchOptions.includeSubfolders)
+                                MediaPaths.parent(entry.path).orEmpty() else entry.typeText(),
                         thumbnail = {
                             EntryThumbnail(
                                 entry = entry,
@@ -1822,7 +1847,7 @@ private fun DirectoryFastScroller(
 
 /**
  * What the fast scroller bubble shows for list item [index]: the part of the entry its sort order
- * goes by, or null when the entry has none (the parent row, a folder's size, an unknown date).
+ * goes by, or null when the entry has none (the parent row, an unmeasured size, an unknown date).
  */
 private fun DirectoryUiState.fastScrollLabel(index: Int): String? {
     val entry = entries.getOrNull(index - if (canNavigateUp) 1 else 0) ?: return null
@@ -1832,7 +1857,11 @@ private fun DirectoryUiState.fastScrollLabel(index: Int): String? {
         DirectorySortOrder.NewestFirst,
         DirectorySortOrder.OldestFirst -> entry.lastModifiedMillis.takeIf { it > 0L }?.let(TimeUtil::formatDisplayDate)
         DirectorySortOrder.LargestFirst,
-        DirectorySortOrder.SmallestFirst -> entry.sizeBytes.takeIf { !entry.isDirectory && it >= 0L }?.let(::formatBytes)
+        DirectorySortOrder.SmallestFirst -> if (entry.isDirectory) {
+            entry.directorySize?.takeIf {
+                it.status == DirectorySizeStatus.Complete || it.status == DirectorySizeStatus.Partial
+            }?.let { if (it.status == DirectorySizeStatus.Partial) "≥ ${formatBytes(it.bytes)}" else formatBytes(it.bytes) }
+        } else entry.sizeBytes.takeIf { it >= 0L }?.let(::formatBytes)
     }
 }
 
@@ -2163,6 +2192,13 @@ private fun EmptyDirectoryMessage(
 @Composable
 private fun DirectoryEntry.supportingText(): String =
     when {
+        isDirectory && directorySize != null -> when (directorySize.status) {
+            DirectorySizeStatus.Pending -> stringResource(R.string.purge_size_pending)
+            DirectorySizeStatus.Complete -> formatBytes(directorySize.bytes)
+            DirectorySizeStatus.Partial -> stringResource(R.string.purge_size_partial, formatBytes(directorySize.bytes))
+            DirectorySizeStatus.Skipped -> stringResource(R.string.purge_size_skipped)
+            DirectorySizeStatus.Unavailable -> stringResource(R.string.purge_size_unavailable)
+        }
         isDirectory -> stringResource(R.string.folder)
         // HTTP listings report no sizes; a row shows its type until its own size has loaded.
         sizeBytes < 0 -> typeText()

@@ -40,6 +40,7 @@ internal suspend fun searchDirectory(
     val visited = HashSet<String>()
     val results = ArrayList<DirectoryEntry>()
     val localRoot = if (request.isRemote) null else File(request.currentPath).canonicalFile
+    val purgeRoot = request.internalStorageRoot?.takeIf { request.isPurgeModeActive }?.let { File(it).canonicalFile }
     var skipped = 0
     var readableDirectories = 0
 
@@ -48,6 +49,10 @@ internal suspend fun searchDirectory(
         val path = pending.removeLast()
         val identity = if (request.isRemote) path else {
             try { File(path).canonicalPath } catch (_: IOException) { skipped++; continue }
+        }
+        if (purgeRoot != null && isSystemManagedDirectory(File(identity), purgeRoot)) {
+            skipped++
+            continue
         }
         // Do not follow local symbolic links out of the selected tree, or visit a loop twice.
         if (localRoot != null && identity != localRoot.path &&

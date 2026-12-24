@@ -31,6 +31,18 @@ class DirectorySearchTest {
     }
 
     @Test
+    fun purgeModeSearchSkipsAndroidSystemManagedSubtree() = runBlocking {
+        val root = temporaryFolder.newFolder("internal")
+        val photo = root.resolve("Pictures/photo.jpg").createFile()
+        val systemPhoto = root.resolve("Android/data/app/photo.jpg").createFile()
+        val request = state(root, "photo").copy(internalStorageRoot = root.path, purgeModeEnabled = true)
+
+        assertEquals(listOf(photo.path), searchDirectory(request, false) {}.entries.map { it.path })
+        assertEquals(setOf(photo.path, systemPhoto.path),
+            searchDirectory(request.copy(purgeModeEnabled = false), false) {}.entries.map { it.path }.toSet())
+    }
+
+    @Test
     fun disablingSubfoldersOnlySearchesTheOpenFolder() = runBlocking {
         val root = temporaryFolder.newFolder("media")
         root.resolve("nested/photo.jpg").createFile()

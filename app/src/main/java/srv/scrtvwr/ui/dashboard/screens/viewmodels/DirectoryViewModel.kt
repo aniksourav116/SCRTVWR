@@ -65,6 +65,10 @@ class DirectoryViewModel(
     private val _uiState = MutableStateFlow(
         DirectoryUiState(
             rootPath = initialRoot,
+            internalStorageRoot = defaultRootDirectory.absolutePath.takeIf {
+                Environment.isExternalStorageEmulated(defaultRootDirectory)
+            },
+            purgeModeEnabled = savedStateHandle[STATE_PURGE_MODE] ?: false,
             rootLabel = rootLabelFor(initialRoot),
             currentPath = initialDirectory,
             searchQuery = savedStateHandle[STATE_SEARCH] ?: "",
@@ -148,6 +152,19 @@ class DirectoryViewModel(
     fun setSortOrder(order: DirectorySortOrder) {
         preferences.saveDirectorySortOrder(order)
         _uiState.update { it.copy(sortOrder = order) }
+        scanDirectory()
+    }
+
+    fun setPurgeMode(enabled: Boolean) {
+        if (!_uiState.value.purgeModeAvailable) return
+        savedStateHandle[STATE_PURGE_MODE] = enabled
+        _uiState.update { state ->
+            state.copy(
+                purgeModeEnabled = enabled,
+                isCalculatingDirectorySizes = false,
+                directoryListing = state.directoryListing.copy(entries = state.entries.map { it.copy(directorySize = null) }),
+            )
+        }
         scanDirectory()
     }
 
@@ -460,7 +477,10 @@ class DirectoryViewModel(
         scanJob = viewModelScope.launch {
             if (delayMillis > 0) delay(delayMillis)
             val request = _uiState.value
-            _uiState.update { it.copy(isLoading = true, isSortPending = false, searchedDirectories = 0, errorMessage = null) }
+            _uiState.update {
+                it.copy(isLoading = true, isSortPending = false, isCalculatingDirectorySizes = false,
+                    searchedDirectories = 0, errorMessage = null)
+            }
             if (request.isSearching) {
                 val listing = try {
                     withContext(Dispatchers.IO) {
@@ -474,7 +494,7 @@ class DirectoryViewModel(
                 } catch (_: SecurityException) {
                     DirectoryListing(emptyList(), canRead = false)
                 }
-                publishListing(request, listing)
+                publishLocalListing(request, listing)
                 return@launch
             }
             if (request.isRemote) {
@@ -489,7 +509,44 @@ class DirectoryViewModel(
                     mediaFilter = request.mediaFilter,
                 )
             }
+            publishLocalListing(request, listing)
+        }
+    }
+
+    private suspend fun publishLocalListing(request: DirectoryUiState, listing: DirectoryListing) {
+        if (!request.isPurgeModeActive || !listing.canRead) {
             publishListing(request, listing)
+            return
+        }
+        val sizedListing = listing.copy(entries = listing.entries.map { entry ->
+            if (entry.isDirectory) entry.copy(directorySize = DirectorySize()) else entry
+        })
+        val folders = sizedListing.entries.filter { it.isDirectory }
+        publishListing(request, sizedListing, isCalculatingDirectorySizes = folders.isNotEmpty())
+        withContext(Dispatchers.IO) {
+            val sizes = HashMap<String, DirectorySize>()
+            var lastPublished = System.nanoTime()
+            fun snapshot(): DirectoryListing = listing.copy(entries = sizedListing.entries.map { entry ->
+                sizes[entry.path]?.let { entry.copy(directorySize = it) } ?: entry
+            })
+            val scanner = try {
+                DirectorySizeScanner(File(requireNotNull(request.internalStorageRoot)))
+            } catch (_: IOException) { null } catch (_: SecurityException) { null }
+            for (folder in folders) {
+                currentCoroutineContext().ensureActive()
+                sizes[folder.path] = scanner?.measure(File(folder.path))
+                    ?: DirectorySize(status = DirectorySizeStatus.Unavailable)
+                // Batch quick completions so large search results do not rebuild the UI per folder.
+                val now = System.nanoTime()
+                if (now - lastPublished >= 100_000_000L) {
+                    publishListing(request, snapshot(), isCalculatingDirectorySizes = true)
+                    lastPublished = now
+                }
+            }
+            currentCoroutineContext().ensureActive()
+            // Reorder once at the end so rows do not keep moving while totals arrive.
+            val completed = snapshot()
+            publishListing(request, completed.copy(entries = completed.entries.sortedForPurgeMode(request.effectiveSortOrder)))
         }
     }
 
@@ -529,19 +586,20 @@ class DirectoryViewModel(
         publishListing(request, withContext(Dispatchers.Default) { filled.toDirectoryListing(sortOrder) })
     }
 
-    private fun publishListing(request: DirectoryUiState, listing: DirectoryListing, isSortPending: Boolean = false) {
+    private fun publishListing(
+        request: DirectoryUiState,
+        listing: DirectoryListing,
+        isSortPending: Boolean = false,
+        isCalculatingDirectorySizes: Boolean = false,
+    ) {
         _uiState.update { current ->
-            if (current.currentPath != request.currentPath ||
-                current.searchQuery != request.searchQuery ||
-                current.searchOptions != request.searchOptions ||
-                current.effectiveSortOrder != request.effectiveSortOrder ||
-                current.mediaFilter != request.mediaFilter
-            ) current else current.copy(
+            if (current.scanKey != request.scanKey) current else current.copy(
                 directoryListing = listing,
                 // A new listing keeps only the selected entries it still holds.
                 selectedPaths = current.selectedPaths.intersect(listing.entries.mapTo(mutableSetOf()) { it.path }),
                 isLoading = false,
                 isSortPending = isSortPending,
+                isCalculatingDirectorySizes = isCalculatingDirectorySizes,
                 errorMessage = listing.errorMessage,
             )
         }
@@ -557,6 +615,7 @@ class DirectoryViewModel(
         const val STATE_VIEW_MODE = "directory_view_mode"
         const val STATE_TIMELINE_COLUMNS = "directory_timeline_columns"
         const val STATE_MEDIA_FILTER = "directory_media_filter"
+        const val STATE_PURGE_MODE = "directory_purge_mode"
     }
 }
 
@@ -566,6 +625,10 @@ data class DirectoryUiState(
     /** How the path bar names [rootPath]; null for device storage. */
     val rootLabel: String? = null,
     val currentPath: String = rootPath,
+    /** Primary emulated storage only; removable volumes and servers never get size scans. */
+    val internalStorageRoot: String? = null,
+    val purgeModeEnabled: Boolean = false,
+    val isCalculatingDirectorySizes: Boolean = false,
     val searchQuery: String = "",
     val searchOptions: DirectorySearchOptions = DirectorySearchOptions(),
     val searchedDirectories: Int = 0,
@@ -616,6 +679,12 @@ data class DirectoryUiState(
     val isRemote: Boolean
         get() = MediaPaths.isRemote(currentPath)
 
+    val purgeModeAvailable: Boolean
+        get() = !isRemote && internalStorageRoot?.let { currentPath.isSameOrChildOf(it) } == true
+
+    val isPurgeModeActive: Boolean
+        get() = purgeModeEnabled && purgeModeAvailable
+
     val effectiveSortOrder: DirectorySortOrder
         get() = if (isRemote) sortOrder.onServer(serverDetailSorting) else sortOrder
 
@@ -636,10 +705,11 @@ private data class DirectoryScanKey(
     val mediaFilter: DirectoryMediaFilter,
     val showHiddenFiles: Boolean,
     val searchOptions: DirectorySearchOptions,
+    val purgeModeActive: Boolean,
 )
 
 private val DirectoryUiState.scanKey: DirectoryScanKey
-    get() = DirectoryScanKey(currentPath, searchQuery, effectiveSortOrder, mediaFilter, showHiddenFiles, searchOptions)
+    get() = DirectoryScanKey(currentPath, searchQuery, effectiveSortOrder, mediaFilter, showHiddenFiles, searchOptions, isPurgeModeActive)
 
 /** Each folder from [DirectoryUiState.rootPath] down to [DirectoryUiState.currentPath]. */
 fun DirectoryUiState.pathSegments(): List<String> {
@@ -671,6 +741,7 @@ data class DirectoryEntry(
     val sizeBytes: Long,
     val lastModifiedMillis: Long,
     val mediaType: DirectoryMediaType = DirectoryMediaType.Other,
+    val directorySize: DirectorySize? = null,
 )
 
 data class PendingDirectoryFileOperation(
