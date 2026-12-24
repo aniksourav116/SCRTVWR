@@ -19,21 +19,22 @@ import timber.log.Timber
  */
 object ScrtvwrFirebase {
 
-    /** Debug runs stay out of the console so real crash rates are not diluted. */
-    private val collectionEnabled: Boolean = !BuildConfig.DEBUG
+    /** Keep debug usage out of Analytics while still collecting crash reports. */
+    private val analyticsCollectionEnabled: Boolean = !BuildConfig.DEBUG
 
     fun initialize(context: Context) {
         val applicationContext = context.applicationContext
         createGeneralNotificationChannel(applicationContext)
 
         FirebaseCrashlytics.getInstance().apply {
-            setCrashlyticsCollectionEnabled(collectionEnabled)
+            // Enable debug reports too, including reports retained by older builds.
+            setCrashlyticsCollectionEnabled(true)
             setCustomKey(KEY_BUILD_TYPE, BuildConfig.BUILD_TYPE)
             setCustomKey(KEY_VERSION_NAME, BuildConfig.VERSION_NAME)
         }
 
         FirebaseAnalytics.getInstance(applicationContext)
-            .setAnalyticsCollectionEnabled(collectionEnabled)
+            .setAnalyticsCollectionEnabled(analyticsCollectionEnabled)
 
         FirebaseMessaging.getInstance().isAutoInitEnabled = true
         if (BuildConfig.DEBUG) {

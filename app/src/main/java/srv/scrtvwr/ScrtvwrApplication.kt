@@ -18,9 +18,8 @@ class ScrtvwrApplication : Application() {
         TimeUtil.initialize(this)
         if (BuildConfig.DEBUG) {
             Timber.plant(CustomLogger())
-        } else {
-            Timber.plant(CrashlyticsTree())
         }
+        Timber.plant(CrashlyticsTree())
         ScrtvwrFirebase.initialize(this)
         val preferences = ScrtvwrPreferences(this)
         val cacheLimits = preferences.getCacheLimits()
