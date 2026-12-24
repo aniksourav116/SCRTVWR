@@ -488,11 +488,13 @@ object MediaPreviewLoader {
     }
 
     private fun trimDiskCache() {
+        // Reads touch timestamps concurrently, so compare a fixed snapshot during sorting.
         val files = diskCacheDirectory?.listFiles()?.filter(File::isFile)
-            ?.sortedByDescending(File::lastModified)
+            ?.map { file -> file to file.lastModified() }
+            ?.sortedByDescending { (_, lastModified) -> lastModified }
             ?: return
         var retainedBytes = 0L
-        files.forEach { file ->
+        files.forEach { (file, _) ->
             retainedBytes += file.length()
             if (retainedBytes > diskCacheLimitBytes) file.delete()
         }
