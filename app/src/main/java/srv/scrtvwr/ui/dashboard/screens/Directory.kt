@@ -58,6 +58,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -201,6 +202,9 @@ fun Directory(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val videoFrameLoadWarning by MediaPreviewLoader.videoFrameLoadWarning.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val downloadDirectoryPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) viewModel.downloadToDirectory(uri)
+    }
     val mediaLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
     ) { result ->
@@ -267,6 +271,7 @@ fun Directory(
         onNavigateUp = viewModel::navigateUp,
         onRefresh = { viewModel.refresh(reload = true) },
         onCopyEntry = viewModel::prepareCopy,
+        onChooseDownloadDirectory = { downloadDirectoryPicker.launch(null) },
         onMoveEntry = viewModel::prepareMove,
         onDeleteEntry = viewModel::deleteEntry,
         onPasteFileOperation = viewModel::pastePendingFileOperation,
@@ -320,6 +325,7 @@ fun DirectoryScreen(
     onSelectAll: () -> Unit = {},
     onClearSelection: () -> Unit = {},
     onCopySelected: () -> Unit = {},
+    onChooseDownloadDirectory: () -> Unit = {},
     onMoveSelected: () -> Unit = {},
     onDeleteSelected: () -> Unit = {},
     onSearchOptionsChange: (DirectorySearchOptions) -> Unit = {},
@@ -348,6 +354,7 @@ fun DirectoryScreen(
             if (uiState.isSelecting) {
                 SelectionActions(
                     enabled = !uiState.isFileOperationRunning,
+                    isRemote = uiState.isRemote,
                     onSelectAll = onSelectAll,
                     onCopy = onCopySelected,
                     onMove = onMoveSelected,
@@ -521,6 +528,8 @@ fun DirectoryScreen(
                 onPaste = onPasteFileOperation,
                 onCancel = onCancelFileOperation,
                 onDismissStatus = onClearFileOperationStatus,
+                isRemote = uiState.isRemote,
+                onChooseDownloadDirectory = onChooseDownloadDirectory,
             )
         }
 
@@ -649,6 +658,7 @@ fun DirectoryScreen(
 @Composable
 private fun SelectionActions(
     enabled: Boolean,
+    isRemote: Boolean,
     onSelectAll: () -> Unit,
     onCopy: () -> Unit,
     onMove: () -> Unit,
@@ -658,13 +668,16 @@ private fun SelectionActions(
         Icon(Icons.Default.SelectAll, contentDescription = stringResource(R.string.select_all))
     }
     IconButton(onClick = onCopy, enabled = enabled) {
-        Icon(Icons.Default.ContentCopy, contentDescription = stringResource(R.string.copy))
+        Icon(if (isRemote) Icons.Default.Download else Icons.Default.ContentCopy,
+            contentDescription = stringResource(if (isRemote) R.string.download_copy else R.string.copy))
     }
-    IconButton(onClick = onMove, enabled = enabled) {
-        Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = stringResource(R.string.move))
-    }
-    IconButton(onClick = onDelete, enabled = enabled) {
-        Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.delete))
+    if (!isRemote) {
+        IconButton(onClick = onMove, enabled = enabled) {
+            Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = stringResource(R.string.move))
+        }
+        IconButton(onClick = onDelete, enabled = enabled) {
+            Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.delete))
+        }
     }
 }
 
@@ -905,6 +918,8 @@ private fun DirectoryFileOperationPanel(
     onPaste: () -> Unit,
     onCancel: () -> Unit,
     onDismissStatus: () -> Unit,
+    isRemote: Boolean,
+    onChooseDownloadDirectory: () -> Unit,
 ) {
     if (pendingOperation == null && status == null) return
 
@@ -957,11 +972,17 @@ private fun DirectoryFileOperationPanel(
                         Text(stringResource(R.string.cancel))
                     }
                     Button(
-                        onClick = onPaste,
-                        enabled = !isRunning,
+                        onClick = if (isRemote) onChooseDownloadDirectory else onPaste,
+                        enabled = !isRunning && (!isRemote || operation.items.all { MediaPaths.isRemote(it.path) }),
                     ) {
-                        Text(stringResource(R.string.paste_here))
+                        Text(stringResource(if (isRemote) R.string.download_choose_folder else R.string.paste_here))
                     }
+                }
+            }
+            if (operation.items.all { MediaPaths.isRemote(it.path) }) {
+                Text(stringResource(R.string.download_copy_hint), style = MaterialTheme.typography.bodySmall)
+                if (!isRemote) TextButton(onClick = onChooseDownloadDirectory, enabled = !isRunning) {
+                    Text(stringResource(R.string.download_choose_folder))
                 }
             }
         }
@@ -1105,29 +1126,31 @@ private fun DirectoryEntryActionMenu(
             }
             if (showFileActions) {
                 DropdownMenuItem(
-                    text = { Text(stringResource(R.string.copy)) },
-                    leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
+                    text = { Text(stringResource(if (MediaPaths.isRemote(entry.path)) R.string.download_copy else R.string.copy)) },
+                    leadingIcon = { Icon(if (MediaPaths.isRemote(entry.path)) Icons.Default.Download else Icons.Default.ContentCopy, contentDescription = null) },
                     onClick = {
                         onCopyEntry(entry)
                         expanded = false
                     },
                 )
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.move)) },
-                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = null) },
-                    onClick = {
-                        onMoveEntry(entry)
-                        expanded = false
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.delete)) },
-                    leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
-                    onClick = {
-                        onRequestDeleteEntry(entry)
-                        expanded = false
-                    },
-                )
+                if (!MediaPaths.isRemote(entry.path)) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.move)) },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = null) },
+                        onClick = {
+                            onMoveEntry(entry)
+                            expanded = false
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.delete)) },
+                        leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
+                        onClick = {
+                            onRequestDeleteEntry(entry)
+                            expanded = false
+                        },
+                    )
+                }
             }
         }
     }

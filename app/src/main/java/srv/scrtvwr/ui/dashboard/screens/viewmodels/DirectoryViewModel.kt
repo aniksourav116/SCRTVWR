@@ -1,6 +1,9 @@
 package srv.scrtvwr.ui.dashboard.screens.viewmodels
 
 import android.app.Application
+import android.net.Uri
+import android.content.Intent
+import android.provider.DocumentsContract
 import android.os.Environment
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
@@ -15,11 +18,16 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import srv.scrtvwr.R
+import srv.scrtvwr.downloads.HttpDownload
+import srv.scrtvwr.downloads.HttpDownloads
+import srv.scrtvwr.downloads.DownloadStatus
 import srv.scrtvwr.media.MediaPaths
 import srv.scrtvwr.media.MediaPreviewLoader
 import srv.scrtvwr.media.MediaTypes
@@ -95,6 +103,10 @@ class DirectoryViewModel(
             serverDetailSorting = preferences.getServerDetailSorting(),
             showHiddenFiles = preferences.getShowHiddenFiles(),
             showDirectoryFileActions = preferences.getShowDirectoryFileActions(),
+            pendingFileOperation = savedStateHandle.get<ArrayList<String>>(STATE_REMOTE_COPY_PATHS)
+                ?.takeIf { it.isNotEmpty() && it.all(RemotePaths::isRemote) }
+                ?.let { paths -> PendingDirectoryFileOperation(DirectoryFileOperation.Copy,
+                    paths.map { DirectoryFileItem(RemotePaths.name(it), it, it.endsWith('/')) }) },
             loadVideoThumbnails = preferences.getLoadVideoThumbnails(),
             directoryVideoPlayer = preferences.getDirectoryVideoPlayer(),
             directoryGroupTapAction = preferences.getDirectoryGroupTapAction(),
@@ -115,6 +127,12 @@ class DirectoryViewModel(
     init {
         saveLastDirectory(initialDirectory)
         scanDirectory()
+        viewModelScope.launch {
+            HttpDownloads.downloads.map { list -> list.filter { it.status == DownloadStatus.Completed } }
+                .distinctUntilChanged().collect { completed ->
+                    if (completed.any { it.destination == _uiState.value.currentPath }) scanDirectory()
+                }
+        }
     }
 
     fun updateSearchQuery(query: String) {
@@ -375,6 +393,7 @@ class DirectoryViewModel(
     }
 
     fun cancelFileOperation() {
+        savedStateHandle.remove<ArrayList<String>>(STATE_REMOTE_COPY_PATHS)
         _uiState.update { it.copy(pendingFileOperation = null) }
     }
 
@@ -385,8 +404,12 @@ class DirectoryViewModel(
     fun pastePendingFileOperation() {
         val currentState = _uiState.value
         if (currentState.isFileOperationRunning) return
-        if (!currentState.fileActionsAvailable) return
+        if (!currentState.fileActionsAvailable || currentState.isRemote) return
         val operation = currentState.pendingFileOperation ?: return
+        if (operation.items.any { RemotePaths.isRemote(it.path) }) {
+            enqueueRemoteDownloads(currentState.currentPath, currentState.currentPath)
+            return
+        }
         val destinationDirectory = File(currentState.currentPath)
         viewModelScope.launch {
             _uiState.update {
@@ -412,6 +435,38 @@ class DirectoryViewModel(
         }
     }
 
+    /** Uses a persisted tree grant so removable storage remains writable when the screen closes. */
+    fun downloadToDirectory(uri: Uri) {
+        try {
+            app.contentResolver.takePersistableUriPermission(uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            val document = DocumentsContract.buildDocumentUriUsingTree(uri, DocumentsContract.getTreeDocumentId(uri))
+            val label = app.contentResolver.query(document,
+                arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0) else null
+            } ?: uri.toString()
+            enqueueRemoteDownloads(uri.toString(), "$label (${DocumentsContract.getTreeDocumentId(uri)})")
+        } catch (error: Exception) {
+            _uiState.update { it.copy(fileOperationStatus = DirectoryFileOperationStatus(
+                error.message ?: app.getString(R.string.download_destination_failed), true)) }
+        }
+    }
+
+    private fun enqueueRemoteDownloads(destination: String, label: String) {
+        val state = _uiState.value
+        val operation = state.pendingFileOperation ?: return
+        if (!state.fileActionsAvailable || operation.operation != DirectoryFileOperation.Copy ||
+            operation.items.any { !RemotePaths.isRemote(it.path) }) return
+        val queued = HttpDownloads.enqueue(app, operation.items.map { item ->
+            HttpDownload(source = item.path, name = item.name, isDirectory = item.isDirectory,
+                destination = destination, destinationLabel = label)
+        })
+        savedStateHandle.remove<ArrayList<String>>(STATE_REMOTE_COPY_PATHS)
+        _uiState.update { it.copy(pendingFileOperation = null, selectedPaths = emptySet(),
+            fileOperationStatus = DirectoryFileOperationStatus(app.getString(
+                if (queued) R.string.download_queued else R.string.download_queue_failed), !queued)) }
+    }
+
     fun deleteEntry(entry: DirectoryEntry) {
         deleteEntries(listOf(entry))
     }
@@ -422,7 +477,8 @@ class DirectoryViewModel(
 
     private fun deleteEntries(entries: List<DirectoryEntry>) {
         val currentState = _uiState.value
-        if (entries.isEmpty() || currentState.isFileOperationRunning || !currentState.fileActionsAvailable) return
+        if (entries.isEmpty() || currentState.isFileOperationRunning || !currentState.fileActionsAvailable ||
+            entries.any { MediaPaths.isRemote(it.path) }) return
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -454,6 +510,13 @@ class DirectoryViewModel(
 
     private fun prepareFileOperation(entries: List<DirectoryEntry>, operation: DirectoryFileOperation) {
         if (entries.isEmpty()) return
+        if (operation == DirectoryFileOperation.Move && entries.any { MediaPaths.isRemote(it.path) }) return
+        if (_uiState.value.isFileOperationRunning || !_uiState.value.fileActionsAvailable) return
+        if (operation == DirectoryFileOperation.Copy && entries.all { MediaPaths.isRemote(it.path) }) {
+            savedStateHandle[STATE_REMOTE_COPY_PATHS] = ArrayList(entries.map { it.path })
+        } else {
+            savedStateHandle.remove<ArrayList<String>>(STATE_REMOTE_COPY_PATHS)
+        }
         _uiState.update { state ->
             if (state.isFileOperationRunning || !state.fileActionsAvailable) state else state.copy(
                 pendingFileOperation = PendingDirectoryFileOperation(
@@ -656,6 +719,7 @@ class DirectoryViewModel(
     }
 
     private companion object {
+        const val STATE_REMOTE_COPY_PATHS = "remote_copy_paths"
         const val STATE_DIRECTORY = "directory_path"
         const val STATE_SEARCH = "directory_search"
         const val STATE_SUBFOLDERS = "search_subfolders"
@@ -743,9 +807,9 @@ data class DirectoryUiState(
     val sortOrders: List<DirectorySortOrder>
         get() = sortOrdersFor(isRemote, serverDetailSorting)
 
-    /** Copy, move, and delete only work on device storage; HTTP servers are browsed read-only. */
+    /** Server entries can be copied to local storage; mutation actions remain local only. */
     val fileActionsAvailable: Boolean
-        get() = showDirectoryFileActions && !isRemote
+        get() = showDirectoryFileActions
 }
 
 /** What a scan lists. A refresh while a scan for the same key still runs leaves that scan running. */

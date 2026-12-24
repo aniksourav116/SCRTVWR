@@ -14,6 +14,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.Charset
@@ -77,6 +78,27 @@ object HttpDirectoryClient {
             synchronized(metadata) { directories.forEach { metadata.remove(it) } }
         }
         return entries
+    }
+
+    /** Fresh, cancellable listings for folder downloads, independent of browser listing requests. */
+    suspend fun listForDownload(directoryUrl: String): List<RemoteEntry> = withContext(Dispatchers.IO) {
+        var disconnectOnCancel: Job? = null
+        try {
+            fetchListing(RemotePaths.directoryUrl(directoryUrl)) { connection ->
+                disconnectOnCancel = launch(start = CoroutineStart.UNDISPATCHED) {
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        connection.disconnect()
+                    }
+                }
+            }
+        } catch (error: IOException) {
+            ensureActive()
+            throw error
+        } finally {
+            disconnectOnCancel?.cancel()
+        }
     }
 
     /** Drops the cached listings of [directoryUrls], so the next [list] of each asks the server. */
@@ -144,6 +166,13 @@ object HttpDirectoryClient {
         url: String,
         target: File,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
+    ): Unit = download(url, { target.outputStream() }, onProgress)
+
+    /** Opens the destination only after a successful response; also supports document providers. */
+    suspend fun download(
+        url: String,
+        openOutput: () -> OutputStream,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
     ): Unit = withContext(Dispatchers.IO) {
         var disconnectOnCancel: Job? = null
         try {
@@ -165,7 +194,7 @@ object HttpDirectoryClient {
                 onProgress(0L, totalBytes)
                 var downloadedBytes = 0L
                 connection.inputStream.use { input ->
-                    target.outputStream().use { output ->
+                    openOutput().use { output ->
                         val buffer = ByteArray(DOWNLOAD_BUFFER_BYTES)
                         while (true) {
                             ensureActive()
@@ -191,8 +220,8 @@ object HttpDirectoryClient {
     private fun cachedListing(url: String): List<RemoteEntry>? =
         synchronized(listings) { listings[url] }
 
-    private fun fetchListing(url: String): List<RemoteEntry> {
-        val entries = request(url, method = "GET") { connection ->
+    private fun fetchListing(url: String, beforeResponse: (HttpURLConnection) -> Unit = {}): List<RemoteEntry> {
+        val entries = request(url, method = "GET", beforeResponse = beforeResponse) { connection ->
             val contentType = connection.contentType.orEmpty()
             if (!contentType.contains("html", ignoreCase = true)) {
                 throw IOException("$url is not a directory listing")

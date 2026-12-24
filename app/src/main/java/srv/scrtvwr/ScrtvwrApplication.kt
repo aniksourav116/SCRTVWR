@@ -1,6 +1,7 @@
 package srv.scrtvwr
 
 import android.app.Application
+import srv.scrtvwr.downloads.HttpDownloads
 import srv.scrtvwr.firebase.ScrtvwrFirebase
 import srv.scrtvwr.media.MediaPreviewLoader
 import srv.scrtvwr.media.remote.HttpServerAuth
@@ -27,6 +28,7 @@ class ScrtvwrApplication : Application() {
         RemoteArchiveCache.initialize(cacheDir, cacheLimits.archivesMiB * MEBIBYTE)
         // Before any screen or player requests a password-protected server.
         HttpServerAuth.update(preferences.getHttpServers())
+        HttpDownloads.initialize(this)
         Timber.d("SCRTVWR application started")
     }
 }

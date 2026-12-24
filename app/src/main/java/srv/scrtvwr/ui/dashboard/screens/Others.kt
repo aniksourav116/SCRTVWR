@@ -1,6 +1,9 @@
 package srv.scrtvwr.ui.dashboard.screens
 
 import android.widget.Toast
+import android.content.Intent
+import srv.scrtvwr.DownloadsActivity
+import androidx.compose.material.icons.filled.Download
 import android.text.format.Formatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -178,6 +181,16 @@ fun OthersScreen(
             )
         }
         item { SettingsSectionHeader(stringResource(R.string.settings_section_browsing)) }
+        item {
+            val context = LocalContext.current
+            OutlinedCard(onClick = { context.startActivity(Intent(context, DownloadsActivity::class.java)) }) {
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.downloads_title)) },
+                    supportingContent = { Text(stringResource(R.string.downloads_summary)) },
+                    leadingContent = { Icon(Icons.Default.Download, contentDescription = null) },
+                )
+            }
+        }
         item {
             val viewLabels = DirectoryViewMode.entries.associateWith { mode -> stringResource(mode.labelResource()) }
             ListItem(
