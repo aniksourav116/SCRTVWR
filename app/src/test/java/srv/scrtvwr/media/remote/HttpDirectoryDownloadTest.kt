@@ -12,6 +12,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import srv.scrtvwr.downloads.TransferDiagnosticsRecorder
+import srv.scrtvwr.downloads.TransferPhase
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.InetAddress
@@ -21,6 +23,42 @@ import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 class HttpDirectoryDownloadTest {
+    @Test
+    fun measuredDownloadCountsWrittenBytesAndClosesOutput() = runBlocking {
+        val payload = ByteArray(180_000) { (it % 251).toByte() }
+        TestHttpServer(mapOf("file.bin" to payload)).use { server ->
+            val output = TrackingOutput()
+            val recorder = TransferDiagnosticsRecorder()
+            HttpDirectoryClient.downloadMeasured(server.url("file.bin"), { output }, recorder) { _, _ -> }
+
+            assertArrayEquals(payload, output.toByteArray())
+            assertTrue(output.closed)
+            val snapshot = recorder.snapshot()
+            assertEquals(payload.size.toLong(), snapshot.bytesWritten)
+            listOf(TransferPhase.Response, TransferPhase.Open, TransferPhase.Read, TransferPhase.Write, TransferPhase.Close).forEach {
+                assertTrue(requireNotNull(snapshot.timingsNanos[it]) > 0)
+            }
+        }
+    }
+
+    @Test
+    fun measuredTruncatedDownloadRetainsPartialBytesWithoutCompletingAFile() = runBlocking {
+        TestHttpServer(mapOf("file.bin" to byteArrayOf(1, 2, 3)), declaredFileLength = 10).use { server ->
+            val output = TrackingOutput()
+            val recorder = TransferDiagnosticsRecorder()
+            val result = runCatching {
+                HttpDirectoryClient.downloadMeasured(server.url("file.bin"), { output }, recorder) { _, _ -> }
+            }
+
+            assertTrue(result.exceptionOrNull() is IOException)
+            assertTrue(output.closed)
+            val snapshot = recorder.snapshot()
+            assertEquals(output.size().toLong(), snapshot.bytesWritten)
+            assertEquals(0, snapshot.completedFiles)
+            assertEquals(0L, snapshot.completedBytes)
+        }
+    }
+
     @Test
     fun outputDestinationReceivesBytesAndProgressAndIsClosed() = runBlocking {
         val payload = ByteArray(180_000) { (it % 251).toByte() }

@@ -66,6 +66,28 @@ sequentially in a foreground service and continue after leaving the browser. Tap
 **Others → Downloads** for file counts, transferred bytes, average speed, current-file
 progress, source, destination, saved name, timestamps, cancellation, and retry.
 
+Each new HTTP Download / copy task also records **Speed diagnostics** under **Details**.
+These show overall speed, speed excluding the initial scan, completed files per second,
+average completed-file size and time, and cumulative times for folder scanning, waiting for
+HTTP responses, reading the network, writing storage, setting up destinations, opening/closing
+streams, and finalizing files. This helps distinguish many-small-file overhead from slow
+network reads or destination writes. Measurements use a monotonic clock and exclude queue wait.
+Scanning includes folder listing and folder setup, so those timings overlap rather than add up.
+
+Tap **Export diagnostics JSON** on a task to save a snapshot through Android's document picker.
+The versioned JSON includes task status, discovered/copied/skipped file counts, byte counts,
+timings in milliseconds, rates, and completed-file size groups (up to 64 KiB, up to 1 MiB,
+up to 16 MiB, and larger). File averages and groups include setup, HTTP, IO, and finalization
+for successfully saved files; skipped and partial files are excluded. Bytes written and
+overall rates include partial-file writes, even if the partial file is later removed.
+Transfer settings include the copy buffer, request timeouts, sequential concurrency, and
+whether the destination uses a document provider or filesystem access.
+The export contains source URLs, destination paths, file names, and errors for troubleshooting.
+Diagnostics remain with the latest 100 finished tasks, including failures and cancellations.
+Older history has no retroactive measurements. An interrupted task retains its last saved
+snapshot; time while the app was stopped is not counted. Aggregates have fixed size and no
+per-file log grows with the transfer.
+
 The latest 100 finished transfers remain in history across app restarts. Cancelling removes
 the current partial file when the storage provider permits, while completed files and created
 folders remain. A process kill can leave a hidden `.part` file. Retry reuses the same folder
@@ -134,6 +156,18 @@ open the tracker through its notification, and restart the app after a completed
 to check history. The unit coverage for HTTP output
 streams and scan cancellation is in `HttpDirectoryDownloadTest`. Device tests for matching
 destination names and recursive folder reuse are in `DownloadDestinationTest`.
+
+For diagnostics, compare a single large file with a folder of many small files. Open each
+task's Details and export JSON while active and after completion. Check copied/skipped/total
+counts, size-group counts and byte totals, and that scan time is excluded from transfer rates.
+Repeat into the same destination to check all-skipped transfers have no completed-file averages.
+Also export cancelled, failed, empty-folder, zero-byte-file, and restored-history tasks;
+undefined rates should be JSON null, and final timings should stop increasing. Cancelling the
+export picker should leave the transfer running. Try a failed export destination and confirm
+the error is reported. Reopen Downloads after restarting the app to check saved diagnostics.
+`TransferDiagnosticsTest` covers rates, completed-file averages, size-group boundaries, and
+stopped timing phases. `TransferDiagnosticsJsonTest` covers JSON round trips and export fields
+on a device or emulator.
 
 From the repository folder, run these when you want to verify changes:
 

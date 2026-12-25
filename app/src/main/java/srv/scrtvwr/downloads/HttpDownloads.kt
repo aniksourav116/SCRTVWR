@@ -7,6 +7,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
+import srv.scrtvwr.BuildConfig
+import srv.scrtvwr.media.remote.HttpDirectoryClient
 import java.util.UUID
 
 enum class DownloadStatus {
@@ -36,6 +38,7 @@ data class HttpDownload(
     val bytesPerSecond: Long = 0,
     val error: String = "",
     val outputName: String = "",
+    val diagnostics: TransferDiagnostics? = null,
 )
 
 /** Process-wide queue with persisted history. Only the foreground service performs transfers. */
@@ -123,6 +126,63 @@ object HttpDownloads {
         persist()
     }
 
+    /** Cancellation can mark a task final before its IO worker closes streams and takes its last snapshot. */
+    @Synchronized
+    internal fun finishDiagnostics(id: String, diagnostics: TransferDiagnostics, filesDiscovered: Int, filesSkipped: Int) {
+        state.value = state.value.map {
+            if (it.id == id) it.copy(
+                diagnostics = diagnostics, filesTotal = filesDiscovered, filesSkipped = filesSkipped,
+                filesCopied = diagnostics.completedFiles, bytesCopied = diagnostics.bytesWritten,
+                currentBytes = if (it.status == DownloadStatus.Completed) 0 else diagnostics.bytesWritten - diagnostics.completedBytes,
+            ) else it
+        }
+        persist()
+    }
+
+    fun exportDiagnostics(download: HttpDownload): String = JSONObject().apply {
+        put("schemaVersion", 1)
+        put("exportedAtEpochMs", System.currentTimeMillis())
+        put("appVersion", BuildConfig.VERSION_NAME)
+        put("androidSdk", android.os.Build.VERSION.SDK_INT)
+        put("transferSettings", JSONObject().apply {
+            put("parallelTasks", 1); put("parallelFiles", 1)
+            put("bufferBytes", HttpDirectoryClient.DOWNLOAD_BUFFER_BYTES)
+            put("connectTimeoutMs", HttpDirectoryClient.CONNECT_TIMEOUT_MILLIS)
+            put("readTimeoutMs", HttpDirectoryClient.READ_TIMEOUT_MILLIS)
+            put("destinationKind", if (download.destination.startsWith("content://")) "documentProvider" else "filesystem")
+        })
+        put("task", JSONObject().apply {
+            put("id", download.id); put("type", "httpDownload")
+            put("name", download.name); put("source", download.source)
+            put("destination", download.destination); put("destinationLabel", download.destinationLabel)
+            put("isDirectory", download.isDirectory); put("outputName", download.outputName)
+            put("status", download.status.name); put("error", download.error)
+            put("createdAtEpochMs", download.createdAt)
+            put("startedAtEpochMs", download.startedAt.takeIf { it > 0 } ?: JSONObject.NULL)
+            put("finishedAtEpochMs", download.finishedAt.takeIf { it > 0 } ?: JSONObject.NULL)
+            put("filesDiscovered", download.filesTotal)
+            put("fileCountFinal", download.diagnostics?.scanComplete ?: JSONObject.NULL)
+            put("filesCopied", download.filesCopied); put("filesSkipped", download.filesSkipped)
+            put("bytesCopied", download.bytesCopied)
+            put("currentFile", download.currentFile); put("currentFileBytes", download.currentBytes)
+            put("currentFileTotalBytes", download.currentTotal.takeIf { it >= 0 } ?: JSONObject.NULL)
+            put("diagnostics", download.diagnostics?.toJson() ?: JSONObject.NULL)
+        })
+        put("measurementNotes", JSONArray(listOf(
+            "Times are monotonic durations in milliseconds; timestamps are Unix epoch milliseconds.",
+            "Elapsed time excludes the queue wait. Transfer time excludes scanning.",
+            "Scan includes directory listing and destination folder setup; these timings overlap.",
+            "Request-to-response includes connection setup and waiting for response headers, not just network latency.",
+            "Network read and destination write measure blocking stream calls, not link or disk capacity.",
+            "Stream open/close includes both source and destination streams; file commit measures final rename.",
+            "Bytes written includes partial files, even if later removed. Size buckets include only committed files.",
+            "File averages and size-bucket durations include per-file setup, request, IO and commit, excluding scanning and skipped files.",
+            "Files per second uses completed files over transfer time, which also includes checks for skipped files.",
+            "Null metrics mean no measured denominator; null diagnostics means this task predates diagnostics or has not started.",
+            "Active tasks are snapshots. Interrupted tasks retain the last saved measurement; time while the app was stopped is excluded.",
+        )))
+    }.toString(2)
+
     private fun persist() {
         // Retain every active transfer and the most recent 100 finished transfers.
         var finished = 0
@@ -138,6 +198,7 @@ object HttpDownloads {
                 put("current", d.currentFile); put("currentBytes", d.currentBytes); put("currentTotal", d.currentTotal)
                 put("error", d.error)
                 put("outputName", d.outputName)
+                d.diagnostics?.let { put("diagnostics", it.toJson()) }
             })
         }
         context?.getSharedPreferences("http_downloads", Context.MODE_PRIVATE)?.edit()?.putString("history", json.toString())?.apply()
@@ -154,5 +215,6 @@ object HttpDownloads {
         currentFile = json.optString("current"), currentBytes = json.optLong("currentBytes"),
         currentTotal = json.optLong("currentTotal", -1), error = json.optString("error"),
         outputName = json.optString("outputName"),
+        diagnostics = json.optJSONObject("diagnostics")?.let { TransferDiagnostics.fromJson(it) },
     )
 }

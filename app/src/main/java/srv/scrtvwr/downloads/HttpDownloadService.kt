@@ -74,43 +74,64 @@ class HttpDownloadService : Service() {
     }
 
     private suspend fun download(request: HttpDownload) {
+        currentCoroutineContext().ensureActive()
+        if (HttpDownloads.downloads.value.firstOrNull { it.id == request.id }?.status != DownloadStatus.Queued) return
         val started = SystemClock.elapsedRealtime()
+        val diagnostics = TransferDiagnosticsRecorder()
         var copied = 0L
         var completed = 0
         var skipped = 0
+        var discovered = 0
         try {
-            currentCoroutineContext().ensureActive()
-            if (HttpDownloads.downloads.value.firstOrNull { it.id == request.id }?.status != DownloadStatus.Queued) return
-            HttpDownloads.update(request.id) { it.copy(status = DownloadStatus.Scanning, startedAt = System.currentTimeMillis()) }
-            val destination = DownloadDestination.open(this, request.destination)
+            diagnostics.start(TransferPhase.Scan)
+            HttpDownloads.update(request.id) { it.copy(status = DownloadStatus.Scanning, startedAt = System.currentTimeMillis(),
+                diagnostics = diagnostics.snapshot()) }
+            val destination = diagnostics.measure(TransferPhase.DestinationSetup) {
+                DownloadDestination.open(this, request.destination)
+            }
             val files = mutableListOf<PlannedFile>()
             val pending = ArrayDeque<Pair<RemoteEntry, DownloadDestination>>()
             pending.add(RemoteEntry(request.name, request.source, request.isDirectory) to destination)
             val visited = HashSet<String>()
+            var lastScanUpdate = 0L
             while (pending.isNotEmpty()) {
                 currentCoroutineContext().ensureActive()
                 val (entry, parent) = pending.removeFirst()
                 if (!visited.add(entry.url)) continue
                 if (entry.isDirectory) {
-                    val folder = parent.directory(entry.name)
+                    val folder = diagnostics.measure(TransferPhase.DestinationSetup) { parent.directory(entry.name) }
                     if (entry.url == request.source) HttpDownloads.update(request.id) { it.copy(outputName = folder.name) }
                     // Fetch a fresh, unfiltered listing: downloads include hidden files and empty folders.
-                    val children = HttpDirectoryClient.listForDownload(entry.url)
+                    val children = diagnostics.measureSuspending(TransferPhase.DirectoryListing) {
+                        HttpDirectoryClient.listForDownload(entry.url)
+                    }
+                    diagnostics.directoriesListed++
                     children.forEach { pending.add(it to folder) }
                 } else {
                     files += PlannedFile(entry, parent)
-                    if (files.size % 100 == 0) HttpDownloads.update(request.id) { it.copy(filesTotal = files.size, currentFile = entry.name) }
+                    discovered = files.size
+                }
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastScanUpdate >= 250) {
+                    HttpDownloads.update(request.id) { it.copy(filesTotal = files.size, currentFile = entry.name,
+                        diagnostics = diagnostics.snapshot()) }
+                    lastScanUpdate = now
                 }
             }
-            HttpDownloads.update(request.id) { it.copy(status = DownloadStatus.Downloading, filesTotal = files.size, currentFile = "") }
+            diagnostics.stop(TransferPhase.Scan)
+            diagnostics.scanComplete = true
+            HttpDownloads.update(request.id) { it.copy(status = DownloadStatus.Downloading, filesTotal = files.size, currentFile = "",
+                diagnostics = diagnostics.snapshot()) }
             val sourceDepth = RemotePaths.pathSegments(request.source).size
             for ((entry, parent) in files) {
                 currentCoroutineContext().ensureActive()
-                val target = parent.pendingFile(entry.name)
+                val fileStarted = System.nanoTime()
+                val target = diagnostics.measure(TransferPhase.DestinationSetup) { parent.pendingFile(entry.name) }
                 if (target == null) {
                     skipped++
                     HttpDownloads.update(request.id) {
-                        it.copy(filesSkipped = skipped, outputName = if (request.isDirectory) it.outputName else entry.name)
+                        it.copy(filesSkipped = skipped, outputName = if (request.isDirectory) it.outputName else entry.name,
+                            diagnostics = diagnostics.snapshot())
                     }
                     continue
                 }
@@ -118,8 +139,11 @@ class HttpDownloadService : Service() {
                 val relativeName = if (request.isDirectory) RemotePaths.pathSegments(entry.url).drop(sourceDepth).joinToString("/") else entry.name
                 var lastUpdate = 0L
                 var currentBytes = 0L
+                diagnostics.filesAttempted++
+                HttpDownloads.update(request.id) { it.copy(currentFile = relativeName, currentBytes = 0, currentTotal = -1,
+                    diagnostics = diagnostics.snapshot()) }
                 try {
-                    HttpDirectoryClient.download(entry.url, target.open) { bytes, total ->
+                    HttpDirectoryClient.downloadMeasured(entry.url, target.open, diagnostics) { bytes, total ->
                         currentBytes = bytes
                         val now = SystemClock.elapsedRealtime()
                         if (now - lastUpdate >= 250 || bytes == total) {
@@ -131,6 +155,7 @@ class HttpDownloadService : Service() {
                                     currentFile = relativeName, currentBytes = bytes, currentTotal = total,
                                     bytesCopied = copied + bytes,
                                     bytesPerSecond = (copied + bytes) * 1_000 / (now - started).coerceAtLeast(1),
+                                    diagnostics = diagnostics.snapshot(),
                                 )
                             }
                             lastUpdate = now
@@ -138,15 +163,16 @@ class HttpDownloadService : Service() {
                         }
                     }
                     currentCoroutineContext().ensureActive()
-                    target.commit()
+                    diagnostics.measure(TransferPhase.Commit) { target.commit() }
                 } catch (error: Exception) {
                     runCatching { target.abort() }
                     throw error
                 }
                 copied += currentBytes
                 completed++
+                diagnostics.completedFile(currentBytes, (System.nanoTime() - fileStarted).coerceAtLeast(0))
                 HttpDownloads.update(request.id) { it.copy(filesCopied = completed, filesSkipped = skipped, bytesCopied = copied,
-                    currentBytes = 0, currentTotal = -1, currentFile = "") }
+                    currentBytes = 0, currentTotal = -1, currentFile = "", diagnostics = diagnostics.snapshot()) }
                 notifyProgress(entry.name)
             }
             HttpDownloads.update(request.id) {
@@ -165,6 +191,9 @@ class HttpDownloadService : Service() {
                     finishedAt = System.currentTimeMillis(), bytesPerSecond = 0, filesSkipped = skipped,
                     error = error.message ?: getString(R.string.download_failed))
             }
+        } finally {
+            // Publish after stream cleanup, even when cancellation has already made the task terminal.
+            HttpDownloads.finishDiagnostics(request.id, diagnostics.snapshot(), discovered, skipped)
         }
     }
 

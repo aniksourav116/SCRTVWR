@@ -439,6 +439,17 @@
     <string name="download_started">Started: %1$s</string>
     <string name="download_finished">Finished: %1$s</string>
     <string name="download_elapsed">Elapsed: %1$d seconds</string>
+    <string name="download_diagnostics">Speed diagnostics</string>
+    <string name="download_diagnostics_unavailable">Diagnostics are recorded for new transfers after they start.</string>
+    <string name="download_export_json">Export diagnostics JSON</string>
+    <string name="download_export_saved">Diagnostics exported.</string>
+    <string name="download_export_failed">Cannot export diagnostics: %1$s</string>
+    <string name="download_diagnostic_rates">Overall: %1$s/s · Excluding scan: %2$s/s</string>
+    <string name="download_diagnostic_files">%1$.2f files/s · Average completed file: %2$s · %3$.2f ms/file</string>
+    <string name="download_diagnostic_scan">Scan: %1$.2f ms · %2$d folders listed · %3$d files requested</string>
+    <string name="download_diagnostic_io">Request/response wait: %1$.2f ms · Network reads: %2$.2f ms · Storage writes: %3$.2f ms</string>
+    <string name="download_diagnostic_storage">Destination setup: %1$.2f ms · Open/close streams: %2$.2f ms · Finalize files: %3$.2f ms</string>
+    <string name="download_diagnostic_hint">Cumulative timings. Scanning includes folder setup and listing. File averages exclude skipped and incomplete files. JSON includes completed-file size groups and precise timing data.</string>
     <string name="download_retry_hint">Retry reuses matching folders and skips existing file names, regardless of size or contents. Missing files start from the beginning. An interrupted transfer may leave a .part file that can be deleted.</string>
     <string name="download_status_queued">Queued</string>
     <string name="download_status_scanning">Scanning folders…</string>

@@ -10,7 +10,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import srv.scrtvwr.downloads.TransferDiagnosticsRecorder
+import srv.scrtvwr.downloads.TransferPhase
 import java.io.ByteArrayOutputStream
+import java.io.Closeable
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -40,7 +43,7 @@ object HttpDirectoryClient {
     private const val MAX_CACHED_METADATA_DIRECTORIES = 64
     private const val METADATA_REQUEST_PARALLELISM = 6
     private const val METADATA_FILL_WORKERS = 4
-    private const val DOWNLOAD_BUFFER_BYTES = 64 * 1024
+    internal const val DOWNLOAD_BUFFER_BYTES = 64 * 1024
 
     private val listings = lruMap<String, List<RemoteEntry>>(MAX_CACHED_LISTINGS)
     private val listingRequests = ConcurrentHashMap<String, FutureTask<List<RemoteEntry>>>()
@@ -173,8 +176,23 @@ object HttpDirectoryClient {
         url: String,
         openOutput: () -> OutputStream,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
+    ): Unit = downloadToOutput(url, openOutput, null, onProgress)
+
+    internal suspend fun downloadMeasured(
+        url: String,
+        openOutput: () -> OutputStream,
+        diagnostics: TransferDiagnosticsRecorder,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
+    ): Unit = downloadToOutput(url, openOutput, diagnostics, onProgress)
+
+    private suspend fun downloadToOutput(
+        url: String,
+        openOutput: () -> OutputStream,
+        diagnostics: TransferDiagnosticsRecorder?,
+        onProgress: (Long, Long) -> Unit,
     ): Unit = withContext(Dispatchers.IO) {
         var disconnectOnCancel: Job? = null
+        diagnostics?.start(TransferPhase.Response)
         try {
             request<Unit>(
                 url,
@@ -190,18 +208,20 @@ object HttpDirectoryClient {
                     }
                 },
             ) { connection ->
+                diagnostics?.stop(TransferPhase.Response)
                 val totalBytes = connection.contentLengthLong
                 onProgress(0L, totalBytes)
                 var downloadedBytes = 0L
-                connection.inputStream.use { input ->
-                    openOutput().use { output ->
+                measured(diagnostics, TransferPhase.Open) { connection.inputStream }.useMeasured(diagnostics) { input ->
+                    measured(diagnostics, TransferPhase.Open, openOutput).useMeasured(diagnostics) { output ->
                         val buffer = ByteArray(DOWNLOAD_BUFFER_BYTES)
                         while (true) {
                             ensureActive()
-                            val read = input.read(buffer)
+                            val read = measured(diagnostics, TransferPhase.Read) { input.read(buffer) }
                             if (read < 0) break
                             downloadedBytes += read
-                            output.write(buffer, 0, read)
+                            measured(diagnostics, TransferPhase.Write) { output.write(buffer, 0, read) }
+                            if (diagnostics != null) diagnostics.bytesWritten += read
                             onProgress(downloadedBytes, totalBytes)
                         }
                     }
@@ -213,8 +233,18 @@ object HttpDirectoryClient {
             ensureActive()
             throw error
         } finally {
+            diagnostics?.stop(TransferPhase.Response)
             disconnectOnCancel?.cancel()
         }
+    }
+
+    private inline fun <T> measured(diagnostics: TransferDiagnosticsRecorder?, phase: TransferPhase, block: () -> T): T =
+        if (diagnostics == null) block() else diagnostics.measure(phase, block)
+
+    private fun <T : Closeable, R> T.useMeasured(diagnostics: TransferDiagnosticsRecorder?, block: (T) -> R): R {
+        if (diagnostics == null) return use(block)
+        // Keep use's exception suppression while measuring the real stream close operation.
+        return Closeable { diagnostics.measure(TransferPhase.Close) { close() } }.use { block(this) }
     }
 
     private fun cachedListing(url: String): List<RemoteEntry>? =
